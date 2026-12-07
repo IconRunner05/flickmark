@@ -5,7 +5,7 @@ use gpui::{AssetSource, IntoElement, Pixels, Rgba, SharedString, Styled, px, svg
 /// The Lucide icons the editor draws, embedded in the exe under their Lucide names.
 pub(crate) struct Icons;
 
-const ICONS: [(&str, &[u8]); 17] = [
+const ICONS: [(&str, &[u8]); 18] = [
     ("ellipsis", include_bytes!("../icons/ellipsis.svg")),
     ("chevron-down", include_bytes!("../icons/chevron-down.svg")),
     (
@@ -38,6 +38,7 @@ const ICONS: [(&str, &[u8]); 17] = [
         "circle-question-mark",
         include_bytes!("../icons/circle-question-mark.svg"),
     ),
+    ("rotate-ccw", include_bytes!("../icons/rotate-ccw.svg")),
 ];
 
 impl AssetSource for Icons {

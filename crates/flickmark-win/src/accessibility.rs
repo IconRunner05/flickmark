@@ -13,13 +13,14 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationElement6,
-    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationTogglePattern,
-    TreeScope_Subtree, UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CheckBoxControlTypeId,
+    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+    IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, TreeScope_Subtree,
+    UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CheckBoxControlTypeId,
     UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId, UIA_ImageControlTypeId,
     UIA_InvokePatternId, UIA_IsExpandCollapsePatternAvailablePropertyId,
     UIA_IsValuePatternAvailablePropertyId, UIA_PATTERN_ID, UIA_RadioButtonControlTypeId,
-    UIA_SliderControlTypeId, UIA_TogglePatternId, UIA_ToolBarControlTypeId,
-    UIA_ValueValuePropertyId,
+    UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TogglePatternId,
+    UIA_ToolBarControlTypeId, UIA_ValueValuePropertyId,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_MOUSE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
@@ -215,6 +216,24 @@ pub fn toggle_in_own_windows(name: &str) -> Result<bool, Error> {
         let toggle = pattern::<IUIAutomationTogglePattern>(element, UIA_TogglePatternId)?;
         // SAFETY: a call on a live pattern of a live element.
         unsafe { toggle.Toggle() }.map_err(Error::Accessibility)
+    })
+}
+
+/// Picks the first radio button or radio menu row named `name` under this process's top-level
+/// windows through its `SelectionItem` pattern, as a screen reader's select command does.
+/// Returns whether one was found. Call it from a thread that owns no window, as for
+/// [`wait_for_container`].
+///
+/// # Errors
+///
+/// [`Error::PatternMissing`] if the control has no `SelectionItem` pattern;
+/// [`Error::Accessibility`] if COM, UI Automation or the control refuses a call.
+pub fn select_in_own_windows(name: &str) -> Result<bool, Error> {
+    act_on_own_control(UIA_RadioButtonControlTypeId, name, |element| {
+        let item =
+            pattern::<IUIAutomationSelectionItemPattern>(element, UIA_SelectionItemPatternId)?;
+        // SAFETY: a call on a live pattern of a live element.
+        unsafe { item.Select() }.map_err(Error::Accessibility)
     })
 }
 

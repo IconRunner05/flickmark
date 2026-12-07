@@ -1,6 +1,6 @@
-//! The settings window's check boxes reach UI Automation, and pressed as
-//! Narrator's activate command would press them, Show a thumbnail is written to the settings
-//! file and Start with Windows sets and clears the HKCU Run value. A format picked
+//! The settings window's controls reach UI Automation, and worked as Narrator would work
+//! them, the Thumbnail dropdown's picks are written to the settings file and the Start with
+//! Windows switch sets and clears the HKCU Run value. A format picked
 //! from the Options menu while the window is open is kept when the window next writes
 //! the file. Closing the window, the last one open, leaves GPUI running for the tray.
 //! A second open finds the window already open, and Windows brings its handle to the front.
@@ -21,15 +21,14 @@ use flickmark_core::{
 };
 use flickmark_editor::{App, AsyncApp};
 use flickmark_win::accessibility::{
-    ControlKind, HitArea, hit_test, invoke_in_own_windows, offered_to_window_pick,
-    toggle_in_own_windows, wait_for_container,
+    ControlKind, HitArea, expand_in_own_windows, hit_test, offered_to_window_pick,
+    select_in_own_windows, toggle_in_own_windows, wait_for_container,
 };
 use flickmark_win::bring_to_front;
 use flickmark_win::settings_file::{read_settings, write_settings};
 use flickmark_win::startup::{remove_run_value, run_value, set_run_value};
 
-const TEST: &str = "the_settings_check_boxes_keep_a_menu_pick_and_write_the_file_and_the_run_value";
-const THUMBNAIL: &str = "Show a thumbnail";
+const TEST: &str = "the_settings_controls_keep_a_menu_pick_and_write_the_file_and_the_run_value";
 const START_WITH_WINDOWS: &str = "Start with Windows";
 // A debug build on a cold runner can take seconds to apply a press; no budget is judged here.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -250,15 +249,15 @@ fn walk(
         .map_err(|error| format!("no window handle came: {error}"))?;
     let boxes = wait_for_container(
         ControlKind::Group,
-        "Capture",
+        "General",
         ControlKind::CheckBox,
         start,
         shown,
     )
     .map_err(|missing| format!("{missing:?}"))?;
     let names: Vec<_> = boxes.iter().map(|control| control.name.as_str()).collect();
-    if names != [THUMBNAIL, START_WITH_WINDOWS] {
-        return Err(format!("the Capture check boxes are {names:?}"));
+    if names != [START_WITH_WINDOWS] {
+        return Err(format!("the General check boxes are {names:?}"));
     }
     let caption = hit_test(window, CAPTION_SPACE).map_err(|error| error.to_string())?;
     if caption != HitArea::Caption {
@@ -275,7 +274,7 @@ fn walk(
         .lock()
         .map_err(|_| "a thread panicked holding the settings".to_owned())?
         .save_format = SaveFormat::Jpg;
-    press(THUMBNAIL)?;
+    pick("Thumbnail: 5 seconds", "Off")?;
     wait_until(
         "the file to turn the thumbnail off and keep the menu's JPG",
         || {
@@ -288,15 +287,14 @@ fn walk(
         },
     )?;
 
-    // + makes the thumbnail stay a second longer than the default 5.
-    match invoke_in_own_windows("Longer thumbnail stay") {
-        Ok(true) => {}
-        Ok(false) => return Err("no button named Longer thumbnail stay".to_owned()),
-        Err(error) => return Err(format!("Longer thumbnail stay refused: {error}")),
-    }
-    wait_until("the file to keep the thumbnail 6 seconds", || {
+    // Picking a stay turns the thumbnail back on for that long.
+    pick("Thumbnail: Off", "10 seconds")?;
+    wait_until("the file to show the thumbnail 10 seconds", || {
         read_settings(file, MAX_SETTINGS_BYTES).map(|text| {
-            text.is_some_and(|text| Settings::from_toml(&text).0.thumbnail_stay.ms() == 6000)
+            text.is_some_and(|text| {
+                let (written, _) = Settings::from_toml(&text);
+                written.show_thumbnail && written.thumbnail_stay.ms() == 10_000
+            })
         })
     })?;
 
@@ -316,6 +314,19 @@ fn press(name: &str) -> Result<(), String> {
         Ok(false) => Err(format!("no check box named {name}")),
         Err(error) => Err(format!("{name} refused the toggle: {error}")),
     }
+}
+
+/// Opens the dropdown named `dropdown` and picks its `choice`, as Narrator's expand and select
+/// commands do. The menu shows on the next frame, so the pick waits for it.
+fn pick(dropdown: &str, choice: &str) -> Result<(), String> {
+    match expand_in_own_windows(dropdown, true) {
+        Ok(true) => {}
+        Ok(false) => return Err(format!("no dropdown named {dropdown}")),
+        Err(error) => return Err(format!("{dropdown} refused to open: {error}")),
+    }
+    wait_until(&format!("{dropdown} to offer {choice}"), || {
+        select_in_own_windows(choice)
+    })
 }
 
 fn wait_until<E: std::fmt::Debug>(

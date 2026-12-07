@@ -50,17 +50,26 @@ impl ThumbnailStay {
         self.0
     }
 
-    /// The stay `seconds` whole seconds longer, or shorter when negative, from the nearest
-    /// whole second, kept within the range: one press of the settings window's - or +.
+    /// The stays the settings window offers, shortest first: 3, 5, 10 and 30 seconds, and
+    /// `current` where the settings file holds a stay that is none of those.
     #[must_use]
-    pub fn stepped(self, seconds: i32) -> Self {
-        let whole = (self.0 + 500) / 1000;
-        Self(
-            whole
-                .saturating_add_signed(seconds)
-                .saturating_mul(1000)
-                .clamp(Self::SHORTEST_MS, Self::LONGEST_MS),
-        )
+    pub fn offered(current: Self) -> Vec<Self> {
+        let mut offered = [3000, 5000, 10_000, 30_000].map(Self).to_vec();
+        if !offered.contains(&current) {
+            offered.push(current);
+            offered.sort_unstable_by_key(|stay| stay.0);
+        }
+        offered
+    }
+
+    /// The stay in words: "1 second", "5 seconds", "2.5 seconds".
+    #[must_use]
+    pub fn name(self) -> String {
+        match self.0 {
+            1000 => "1 second".to_owned(),
+            ms if ms.is_multiple_of(1000) => format!("{} seconds", ms / 1000),
+            ms => format!("{} seconds", f64::from(ms) / 1000.0),
+        }
     }
 }
 
@@ -187,15 +196,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_press_steps_the_stay_a_whole_second_and_never_out_of_its_range() {
+    fn a_stay_from_the_file_that_is_no_preset_is_offered_in_its_place_among_them() {
         let stay = |ms| ThumbnailStay::from_ms(ms).unwrap();
-        assert_eq!(ThumbnailStay::default().stepped(1).ms(), 6000);
-        assert_eq!(ThumbnailStay::default().stepped(-1).ms(), 4000);
-        assert_eq!(stay(12_345).stepped(1).ms(), 13_000);
-        assert_eq!(stay(12_600).stepped(-1).ms(), 12_000);
-        assert_eq!(stay(1000).stepped(-1).ms(), ThumbnailStay::SHORTEST_MS);
-        assert_eq!(stay(60_000).stepped(1).ms(), ThumbnailStay::LONGEST_MS);
-        assert_eq!(stay(59_800).stepped(1).ms(), ThumbnailStay::LONGEST_MS);
+        let offered = |current| -> Vec<u32> {
+            ThumbnailStay::offered(current)
+                .into_iter()
+                .map(ThumbnailStay::ms)
+                .collect()
+        };
+        assert_eq!(
+            offered(ThumbnailStay::default()),
+            [3000, 5000, 10_000, 30_000]
+        );
+        assert_eq!(offered(stay(7500)), [3000, 5000, 7500, 10_000, 30_000]);
+        assert_eq!(offered(stay(60_000)), [3000, 5000, 10_000, 30_000, 60_000]);
+    }
+
+    #[test]
+    fn a_stay_is_named_in_seconds() {
+        let name = |ms| ThumbnailStay::from_ms(ms).unwrap().name();
+        assert_eq!(name(1000), "1 second");
+        assert_eq!(name(5000), "5 seconds");
+        assert_eq!(name(2500), "2.5 seconds");
     }
 
     const WORK: Rect = Rect {

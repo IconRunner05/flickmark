@@ -4,22 +4,22 @@ use std::rc::Rc;
 
 use flickmark_core::thumbnail_layout::ThumbnailStay;
 use flickmark_core::{
-    AfterCapture, Applied, Hotkey, HotkeyAction, Modifiers, OptionsItem, Policy,
-    SET_BY_ORGANISATION, SaveFormat, Saving, Settings, SettingsNotice, SettingsProblem,
-    StartupEntryError, ToolbarPosition, closes_window, saving_off_reason, settings_notice,
-    tooltip_text,
+    AfterCapture, Applied, Hotkey, HotkeyAction, Modifiers, Policy, SET_BY_ORGANISATION,
+    SaveFormat, Saving, Settings, SettingsNotice, SettingsProblem, StartupEntryError,
+    ToolbarPosition, closes_window, saving_off_reason, settings_notice, tooltip_text,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, AppContext, Bounds, ClipboardItem, Context, Div, ElementId, FocusHandle, Global,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, PathPromptOptions, Pixels,
-    Render, Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Subscription, Task, TitlebarOptions, Toggled, Window, WindowBounds, WindowHandle,
-    WindowOptions, div, px, size,
+    Anchor, AnyElement, App, AppContext, Bounds, ClipboardItem, Context, Div, ElementId,
+    FocusHandle, Global, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    PathPromptOptions, Pixels, Render, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Subscription, Task, TitlebarOptions, Toggled, Window,
+    WindowBounds, WindowHandle, WindowOptions, anchored, deferred, div, px, size, svg,
 };
 
 use crate::caption::caption_row;
 use crate::icons::icon_of;
+use crate::menu::{MenuFocus, MenuRow, RowState, expandable};
 use crate::text::register_inter;
 use crate::theme::{CORNER, ControlFill, Theme, WindowSurface, filled, window_surface};
 use crate::tooltip::{hover_time, with_tooltip};
@@ -132,6 +132,10 @@ struct SettingsView {
     surface: WindowSurface,
     /// The action whose hotkey the next key press sets.
     recording: Option<HotkeyAction>,
+    /// Each dropdown's button, for the keyboard to return to when its menu closes.
+    dropdowns: [FocusHandle; Dropdown::ALL.len()],
+    /// The dropdown whose menu is open.
+    open: Option<(Dropdown, MenuFocus)>,
     notice: Option<SharedString>,
     focus: FocusHandle,
     choosing_folder: Option<Task<()>>,
@@ -166,6 +170,8 @@ impl SettingsView {
             log,
             surface,
             recording: None,
+            dropdowns: Dropdown::ALL.map(|_| cx.focus_handle()),
+            open: None,
             notice: None,
             focus,
             choosing_folder: None,
@@ -290,36 +296,23 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_appearance(window.appearance(), self.surface, hover_time(cx));
         let settings = (self.current)();
-        let capture = section("Capture", theme)
-            .child(radio_group(
-                "After capture",
-                [
-                    (AfterCapture::ShowToolbar, "Show the toolbar"),
-                    (AfterCapture::Copy, "Copy"),
-                    (AfterCapture::OpenEditor, "Open in editor"),
-                ],
-                settings.after_capture,
-                theme,
-                cx,
-                |settings, choice| settings.after_capture = choice,
-            ))
-            .child(radio_group(
-                "Toolbar position",
-                [
-                    (ToolbarPosition::Bottom, "Bottom"),
-                    (ToolbarPosition::Top, "Top"),
-                ],
-                settings.toolbar_position,
-                theme,
-                cx,
-                |settings, choice| settings.toolbar_position = choice,
-            ))
-            .child(show_thumbnail_row(settings.show_thumbnail, theme, cx))
-            .child(thumbnail_stay_row(settings.thumbnail_stay, theme, cx))
-            .child(self.start_with_windows_row(theme, cx));
-        let saving = self.saving_section(&settings, theme, cx);
-        let hotkeys = section("Hotkeys", theme).children(
-            HotkeyAction::ALL.map(|action| self.hotkey_row(action, &settings, theme, cx)),
+        let general = group(
+            "General",
+            theme,
+            vec![
+                self.dropdown_row(Dropdown::AfterCapture, &settings, theme, cx),
+                self.dropdown_row(Dropdown::ToolbarPosition, &settings, theme, cx),
+                self.dropdown_row(Dropdown::Thumbnail, &settings, theme, cx),
+                self.start_with_windows_row(theme, cx),
+            ],
+        );
+        let saving = group("Saving", theme, self.saving_rows(&settings, theme, cx));
+        let hotkeys = group(
+            "Hotkeys",
+            theme,
+            HotkeyAction::ALL
+                .map(|action| self.hotkey_row(action, &settings, theme, cx))
+                .into(),
         );
         let title = div()
             .text_size(px(13.0))
@@ -330,10 +323,6 @@ impl Render for SettingsView {
             let content = self.content.clone();
             window.on_next_frame(move |window, cx| show_all_of(&content, window, cx));
         }
-        let version = div()
-            .text_color(theme.text)
-            .text_size(px(11.0))
-            .child(concat!("Flickmark ", env!("CARGO_PKG_VERSION")));
         let content = div()
             .id("settings-content")
             .track_scroll(&self.content)
@@ -345,7 +334,7 @@ impl Render for SettingsView {
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .child(capture)
+            .child(general)
             .child(saving)
             .child(hotkeys)
             .children(self.notice.clone().map(|notice| {
@@ -353,12 +342,12 @@ impl Render for SettingsView {
                     .id("settings-notice")
                     .role(Role::Status)
                     .aria_label(notice.clone())
+                    .px(px(4.0))
                     .text_color(theme.text)
                     .text_size(px(13.0))
                     .child(notice)
             }))
-            .child(version)
-            .child(links(theme, cx));
+            .child(footer(theme, cx));
         div()
             .id("settings")
             .role(Role::Application)
@@ -374,56 +363,265 @@ impl Render for SettingsView {
     }
 }
 
+/// A setting picked from a short list in a dropdown menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Dropdown {
+    AfterCapture,
+    ToolbarPosition,
+    Thumbnail,
+    Format,
+}
+
+/// One choice of a dropdown, as it sets the settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Choice {
+    AfterCapture(AfterCapture),
+    ToolbarPosition(ToolbarPosition),
+    /// `None` turns the thumbnail off.
+    Thumbnail(Option<ThumbnailStay>),
+    Format(SaveFormat),
+}
+
+impl Dropdown {
+    const ALL: [Self; 4] = [
+        Self::AfterCapture,
+        Self::ToolbarPosition,
+        Self::Thumbnail,
+        Self::Format,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::AfterCapture => "After capture",
+            Self::ToolbarPosition => "Toolbar position",
+            Self::Thumbnail => "Thumbnail",
+            Self::Format => "Format",
+        }
+    }
+
+    /// The choices offered, in order.
+    fn choices(self, settings: &Settings) -> Vec<Choice> {
+        match self {
+            Self::AfterCapture => [
+                AfterCapture::ShowToolbar,
+                AfterCapture::Copy,
+                AfterCapture::OpenEditor,
+            ]
+            .map(Choice::AfterCapture)
+            .into(),
+            Self::ToolbarPosition => [ToolbarPosition::Bottom, ToolbarPosition::Top]
+                .map(Choice::ToolbarPosition)
+                .into(),
+            Self::Thumbnail => std::iter::once(Choice::Thumbnail(None))
+                .chain(
+                    ThumbnailStay::offered(settings.thumbnail_stay)
+                        .into_iter()
+                        .map(|stay| Choice::Thumbnail(Some(stay))),
+                )
+                .collect(),
+            Self::Format => [SaveFormat::Png, SaveFormat::Jpg, SaveFormat::Bmp]
+                .map(Choice::Format)
+                .into(),
+        }
+    }
+
+    /// The choice `settings` holds.
+    fn current(self, settings: &Settings) -> Choice {
+        match self {
+            Self::AfterCapture => Choice::AfterCapture(settings.after_capture),
+            Self::ToolbarPosition => Choice::ToolbarPosition(settings.toolbar_position),
+            Self::Thumbnail => {
+                Choice::Thumbnail(settings.show_thumbnail.then_some(settings.thumbnail_stay))
+            }
+            Self::Format => Choice::Format(settings.save_format),
+        }
+    }
+}
+
+impl Choice {
+    fn name(self) -> String {
+        match self {
+            Self::AfterCapture(AfterCapture::ShowToolbar) => "Show the toolbar".to_owned(),
+            Self::AfterCapture(AfterCapture::Copy) => "Copy".to_owned(),
+            Self::AfterCapture(AfterCapture::OpenEditor) => "Open in editor".to_owned(),
+            Self::ToolbarPosition(ToolbarPosition::Bottom) => "Bottom".to_owned(),
+            Self::ToolbarPosition(ToolbarPosition::Top) => "Top".to_owned(),
+            Self::Thumbnail(None) => "Off".to_owned(),
+            Self::Thumbnail(Some(stay)) => stay.name(),
+            Self::Format(format) => format.name().to_owned(),
+        }
+    }
+
+    fn set(self, settings: &mut Settings) {
+        match self {
+            Self::AfterCapture(after) => settings.after_capture = after,
+            Self::ToolbarPosition(position) => settings.toolbar_position = position,
+            Self::Thumbnail(None) => settings.show_thumbnail = false,
+            Self::Thumbnail(Some(stay)) => {
+                settings.show_thumbnail = true;
+                settings.thumbnail_stay = stay;
+            }
+            Self::Format(format) => settings.save_format = format,
+        }
+    }
+}
+
 impl SettingsView {
-    fn start_with_windows_row(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let on = self.startup.on;
-        row().child(label("Start with Windows", theme)).child(
-            control(
-                "Start with Windows",
-                "Start with Windows",
-                Role::CheckBox,
-                on,
-                theme,
-            )
-            .aria_toggled(if on { Toggled::True } else { Toggled::False })
-            .on_click(cx.listener(move |view, _, _, cx| {
-                let wanted = !view.startup.on;
-                match (view.startup.set)(wanted) {
-                    Ok(()) => {
-                        view.startup.on = wanted;
-                        view.notice = None;
-                    }
-                    Err(error) => {
-                        view.tell(&SettingsNotice::StartWithWindowsUnchanged { wanted, error });
-                    }
+    /// `dropdown` named for its setting, showing the current choice on a button that opens the
+    /// choices' menu by click, Enter, Space or Alt+Down.
+    fn dropdown_row(
+        &self,
+        dropdown: Dropdown,
+        settings: &Settings,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        setting_row(dropdown.name(), theme)
+            .child(self.dropdown(dropdown, settings, theme, cx))
+            .into_any_element()
+    }
+
+    fn dropdown(
+        &self,
+        dropdown: Dropdown,
+        settings: &Settings,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let choices = dropdown.choices(settings);
+        let current = dropdown.current(settings);
+        let focus = self
+            .open
+            .as_ref()
+            .filter(|(open, _)| *open == dropdown)
+            .map(|(_, focus)| focus);
+        let open = focus.is_some();
+        let shown = current.name();
+        let name = format!("{}: {shown}", dropdown.name());
+        let view = cx.entity().downgrade();
+        let set_open = move |open: bool, window: &mut Window, cx: &mut App| {
+            view.update(cx, |view, cx| view.set_open(dropdown, open, window, cx))
+                .expect("a settings control lives only while its window's view does");
+        };
+        let on_click = set_open.clone();
+        let on_key = set_open.clone();
+        let button = control(&name, &name, Role::Button, open, theme)
+            .track_focus(&self.dropdowns[dropdown as usize])
+            .w(DROPDOWN_WIDTH)
+            .border_1()
+            .border_color(theme.hairline)
+            .justify_between()
+            .child(div().truncate().child(shown))
+            .child(
+                svg()
+                    .path("icons/chevron-down.svg")
+                    .size(px(10.0))
+                    .text_color(theme.text),
+            );
+        let button = expandable(button, open, set_open)
+            .on_click(move |_, window, cx| on_click(!open, window, cx))
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "down" && event.keystroke.modifiers.alt {
+                    on_key(true, window, cx);
+                    cx.stop_propagation();
                 }
-                cx.notify();
-            }))
-            .child("Start Flickmark when you sign in"),
-        )
+            });
+        let menu = focus.map(|focus| {
+            let rows = menu_rows(&choices, current);
+            let view = cx.entity().downgrade();
+            let menu = focus.element(
+                "dropdown-menu",
+                dropdown.name(),
+                &rows,
+                theme,
+                move |picked: Option<usize>, window: &mut Window, cx: &mut App| {
+                    view.update(cx, |view, cx| {
+                        if let Some(choice) = picked.map(|index| choices[index]) {
+                            view.edit(|settings| choice.set(settings));
+                        }
+                        view.set_open(dropdown, false, window, cx);
+                    })
+                    .expect("a settings menu lives only while its window's view does");
+                },
+            );
+            div().absolute().top(px(32.0)).right_0().child(deferred(
+                anchored()
+                    .anchor(Anchor::TopRight)
+                    .snap_to_window()
+                    .child(menu),
+            ))
+        });
+        div().relative().child(button).children(menu)
+    }
+
+    /// Opens `dropdown`'s menu, the keyboard on its checked choice, or closes it, the keyboard
+    /// back on its button.
+    fn set_open(
+        &mut self,
+        dropdown: Dropdown,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if open {
+            let settings = (self.current)();
+            let rows = menu_rows(&dropdown.choices(&settings), dropdown.current(&settings));
+            self.open = Some((dropdown, MenuFocus::open(&rows, window, cx)));
+        } else if self.open.take().is_some() {
+            window.focus(&self.dropdowns[dropdown as usize], cx);
+        }
+        cx.notify();
+    }
+
+    fn start_with_windows_row(&self, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.startup.on;
+        setting_row("Start with Windows", theme)
+            .child(
+                switch("Start with Windows", on, theme).on_click(cx.listener(
+                    move |view, _, _, cx| {
+                        let wanted = !view.startup.on;
+                        match (view.startup.set)(wanted) {
+                            Ok(()) => {
+                                view.startup.on = wanted;
+                                view.notice = None;
+                            }
+                            Err(error) => {
+                                view.tell(&SettingsNotice::StartWithWindowsUnchanged {
+                                    wanted,
+                                    error,
+                                });
+                            }
+                        }
+                        cx.notify();
+                    },
+                )),
+            )
+            .into_any_element()
     }
 
     /// The save folder and format, with what the organisation's policy sets shown as set and
     /// not offered for change, and neither shown when the policy turns saving off.
-    fn saving_section(
+    fn saving_rows(
         &self,
         settings: &Settings,
         theme: Theme,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let section = section("Saving", theme);
+    ) -> Vec<AnyElement> {
         let (policy_folder, png_only) = match self.policy.saving() {
             Saving::Off(off) => {
-                return section.child(set_by_policy(saving_off_reason(*off), theme));
+                return vec![
+                    setting_row("Saving", theme)
+                        .child(set_by_policy(saving_off_reason(*off), theme))
+                        .into_any_element(),
+                ];
             }
             Saving::Allowed { folder, png_only } => (folder.clone(), *png_only),
         };
-        let folder_row = row().child(label("Folder", theme));
-        let folder_row = match policy_folder {
-            Some(folder) => folder_row
+        let folder = match policy_folder {
+            Some(folder) => setting_row("Folder", theme)
                 .child(shown_value(folder, theme))
                 .child(set_by_policy(SET_BY_ORGANISATION, theme)),
-            None => folder_row
+            None => setting_row("Folder", theme)
                 .child(shown_value(
                     settings
                         .save_folder
@@ -431,62 +629,63 @@ impl SettingsView {
                         .unwrap_or_else(|| "Pictures\\Screenshots".to_owned()),
                     theme,
                 ))
+                .when(settings.save_folder.is_some(), |row| {
+                    row.child(
+                        reset_button("Use the default folder", theme).on_click(cx.listener(
+                            |view, _, _, cx| {
+                                view.edit(|settings| settings.save_folder = None);
+                                cx.notify();
+                            },
+                        )),
+                    )
+                })
                 .child(
-                    button("Choose folder", "Choose folder", "Choose...", false, theme).on_click(
+                    button("Choose folder", "Choose folder", "Change...", false, theme).on_click(
                         cx.listener(|view, _, window, cx| view.choose_folder(window, cx)),
-                    ),
-                )
-                .child(
-                    button("Default folder", "Default folder", "Default", false, theme).on_click(
-                        cx.listener(|view, _, _, cx| {
-                            view.edit(|settings| settings.save_folder = None);
-                            cx.notify();
-                        }),
                     ),
                 ),
         };
-        let format_row = if png_only {
-            row()
-                .child(label("Format", theme))
+        let format = if png_only {
+            setting_row("Format", theme)
                 .child(shown_value(SaveFormat::Png.name().to_owned(), theme))
                 .child(set_by_policy(SET_BY_ORGANISATION, theme))
                 .into_any_element()
         } else {
-            radio_group(
-                "Format",
-                [
-                    (SaveFormat::Png, SaveFormat::Png.name()),
-                    (SaveFormat::Jpg, SaveFormat::Jpg.name()),
-                    (SaveFormat::Bmp, SaveFormat::Bmp.name()),
-                ],
-                settings.save_format,
-                theme,
-                cx,
-                |settings, choice| settings.save_format = choice,
-            )
-            .into_any_element()
+            self.dropdown_row(Dropdown::Format, settings, theme, cx)
         };
-        section.child(folder_row).child(format_row)
+        vec![folder.into_any_element(), format]
     }
 
     /// The action's hotkey on a button that records the next key pressed, and a reset to its
-    /// default, the only way back to `PrtSc`, which never reaches a window as a key press.
+    /// default while it has another, the only way back to `PrtSc`, which never reaches a window
+    /// as a key press.
     fn hotkey_row(
         &self,
         action: HotkeyAction,
         settings: &Settings,
         theme: Theme,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> AnyElement {
         let recording = self.recording == Some(action);
+        let hotkey = settings.hotkeys.get(action);
+        let default = Settings::default().hotkeys.get(action);
         let shown = if recording {
             "Press a hotkey...".to_owned()
         } else {
-            settings.hotkeys.get(action).to_string()
+            hotkey.to_string()
         };
         let name = format!("{} hotkey: {shown}", action.name());
-        row()
-            .child(label(action.name(), theme))
+        setting_row(action.name(), theme)
+            .when(hotkey != default, |row| {
+                row.child(
+                    reset_button(&format!("Reset {} hotkey", action.name()), theme).on_click(
+                        cx.listener(move |view, _, _, cx| {
+                            view.set_hotkey(action, default);
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
             .child(
                 button(
                     &format!("{} hotkey", action.name()),
@@ -495,79 +694,84 @@ impl SettingsView {
                     recording,
                     theme,
                 )
-                .flex_1()
+                .w(DROPDOWN_WIDTH)
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.recording = Some(action);
                     window.focus(&view.focus, cx);
                     cx.notify();
                 })),
             )
-            .child(
-                button(
-                    &format!("Reset {} hotkey", action.name()),
-                    &format!("Reset {} hotkey", action.name()),
-                    "Reset",
-                    false,
-                    theme,
-                )
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.set_hotkey(action, Settings::default().hotkeys.get(action));
-                    cx.notify();
-                })),
-            )
+            .into_any_element()
     }
+}
+
+/// How wide a dropdown or hotkey button is, so the controls line up down the window.
+const DROPDOWN_WIDTH: Pixels = px(180.0);
+
+/// The menu rows of `choices`, `current` checked.
+fn menu_rows(choices: &[Choice], current: Choice) -> Vec<MenuRow> {
+    choices
+        .iter()
+        .map(|&choice| MenuRow {
+            icon: None,
+            name: choice.name().into(),
+            keys: "",
+            state: RowState::Choice {
+                checked: choice == current,
+            },
+        })
+        .collect()
 }
 
 const WHY_LINKS_ARE_COPIED: &str = "Flickmark cannot open links. For security it never starts \
     another program, your browser included, and has no network code. Copy a link and paste it \
     into your browser.";
 
-/// The GitHub repository's links, shown and copied but never opened: Flickmark starts no other
-/// program, a browser included.
-fn links(theme: Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
+/// The version and the GitHub repository's links, which are copied, never opened: Flickmark
+/// starts no other program, a browser included.
+fn footer(theme: Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
     div()
         .flex()
-        .flex_col()
+        .flex_wrap()
+        .items_center()
         .gap(px(8.0))
-        .child(
-            row()
-                .text_color(theme.text)
-                .text_size(px(11.0))
-                .child("Copy a link and paste it into your browser.")
-                .child(
-                    control(
-                        "Why links are copied",
-                        WHY_LINKS_ARE_COPIED,
-                        Role::Button,
-                        false,
-                        theme,
-                    )
-                    .px(px(6.0))
-                    .child(icon_of("circle-question-mark", theme.text))
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.notice = Some(WHY_LINKS_ARE_COPIED.into());
-                        cx.notify();
-                    })),
-                ),
-        )
-        .child(link_row(
+        .px(px(4.0))
+        .text_color(theme.text)
+        .text_size(px(11.0))
+        .child(concat!("Flickmark ", env!("CARGO_PKG_VERSION")))
+        .child(link(
             "Source code",
             env!("CARGO_PKG_REPOSITORY"),
             "the GitHub repository",
             theme,
             cx,
         ))
-        .child(link_row(
-            "Report an issue or send feedback",
+        .child(link(
+            "Report an issue",
             concat!(env!("CARGO_PKG_REPOSITORY"), "/issues"),
             "the issues page",
             theme,
             cx,
         ))
+        .child(
+            control(
+                "Why links are copied",
+                WHY_LINKS_ARE_COPIED,
+                Role::Button,
+                false,
+                theme,
+            )
+            .px(px(6.0))
+            .child(icon_of("circle-question-mark", theme.text))
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.notice = Some(WHY_LINKS_ARE_COPIED.into());
+                cx.notify();
+            })),
+        )
 }
 
-/// `title` over `address` and a button that copies it, telling the user it copied `what`.
-fn link_row(
+/// `title` and a button that copies `address`, named with it, telling the user it copied `what`.
+fn link(
     title: &'static str,
     address: &'static str,
     what: &'static str,
@@ -576,84 +780,19 @@ fn link_row(
 ) -> impl IntoElement {
     div()
         .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .text_color(theme.text)
-        .text_size(px(11.0))
+        .items_center()
+        .gap(px(6.0))
+        .child(div().child("\u{b7}"))
         .child(title)
         .child(
-            row().child(div().flex_1().truncate().child(address)).child(
-                button(
-                    &format!("Copy link: {title}"),
-                    &format!("Copy the link to {what}"),
-                    "Copy link",
-                    false,
-                    theme,
-                )
-                .on_click(cx.listener(move |view, _, _, cx| {
+            button(title, &format!("Copy {address}"), "Copy link", false, theme).on_click(
+                cx.listener(move |view, _, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(address.to_owned()));
                     view.notice = Some(format!("Copied the link to {what}.").into());
                     cx.notify();
-                })),
+                }),
             ),
         )
-}
-
-fn show_thumbnail_row(on: bool, theme: Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
-    row().child(label("Thumbnail", theme)).child(
-        control(
-            "Thumbnail",
-            OptionsItem::ShowThumbnail.label(),
-            Role::CheckBox,
-            on,
-            theme,
-        )
-        .aria_toggled(if on { Toggled::True } else { Toggled::False })
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.edit(|settings| settings.show_thumbnail = !on);
-            cx.notify();
-        }))
-        .child("Show a thumbnail after Copy or Save"),
-    )
-}
-
-/// How long the thumbnail stays, a second shorter or longer per press of - or +.
-fn thumbnail_stay_row(
-    stay: ThumbnailStay,
-    theme: Theme,
-    cx: &mut Context<SettingsView>,
-) -> impl IntoElement {
-    let step = |name: &str, text: &str, seconds: i32| {
-        button(name, name, text, false, theme)
-            .w(px(28.0))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.edit(|settings| {
-                    settings.thumbnail_stay = settings.thumbnail_stay.stepped(seconds);
-                });
-                cx.notify();
-            }))
-    };
-    let ms = stay.ms();
-    let shown = if ms.is_multiple_of(1000) {
-        format!("{} s", ms / 1000)
-    } else {
-        format!("{:.1} s", f64::from(ms) / 1000.0)
-    };
-    row()
-        .child(label("Thumbnail stays", theme))
-        .child(step("Shorter thumbnail stay", "-", -1))
-        .child(
-            div()
-                .id("Thumbnail stays")
-                .role(Role::Label)
-                .aria_label(format!("Thumbnail stays {shown}"))
-                .w(px(48.0))
-                .text_center()
-                .text_color(theme.text)
-                .text_size(px(13.0))
-                .child(shown),
-        )
-        .child(step("Longer thumbnail stay", "+", 1))
 }
 
 /// Grows the window by as much of `content` as is scrolled out of view, as far as the bottom
@@ -670,32 +809,63 @@ fn show_all_of(content: &ScrollHandle, window: &mut Window, cx: &App) {
     }
 }
 
-/// A titled panel.
-fn section(title: &'static str, theme: Theme) -> Stateful<Div> {
+/// `title` over one rounded panel holding `rows`, a hairline between each.
+fn group(title: &'static str, theme: Theme, rows: Vec<AnyElement>) -> impl IntoElement {
+    let rows = rows.into_iter().enumerate().map(|(index, row)| {
+        div()
+            .when(index > 0, |row| {
+                row.border_t_1().border_color(theme.hairline)
+            })
+            .child(row)
+    });
     div()
-        .id(title)
-        .role(Role::Group)
-        .aria_label(title)
         .flex()
         .flex_col()
-        .gap(px(10.0))
-        .p(px(14.0))
-        .rounded(px(12.0))
-        .bg(theme.material)
-        .border_1()
-        .border_color(theme.hairline)
+        .gap(px(6.0))
         .child(
             div()
+                .px(px(4.0))
                 .text_color(theme.text)
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(title),
+        )
+        .child(
+            div()
+                .id(title)
+                .role(Role::Group)
+                .aria_label(title)
+                .flex()
+                .flex_col()
+                .rounded(px(10.0))
+                .bg(theme.material)
+                .border_1()
+                .border_color(theme.hairline)
+                .children(rows),
+        )
+}
+
+/// A row of a group: `label` on the left, the controls added to it on the right.
+fn setting_row(label: &'static str, theme: Theme) -> Div {
+    div()
+        .min_h(px(40.0))
+        .px(px(12.0))
+        .py(px(6.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex_1()
+                .text_color(theme.text)
+                .text_size(px(13.0))
+                .child(label),
         )
 }
 
 fn shown_value(text: String, theme: Theme) -> Div {
     div()
-        .flex_1()
+        .max_w(px(200.0))
         .truncate()
         .text_color(theme.text)
         .text_size(px(13.0))
@@ -713,16 +883,39 @@ fn set_by_policy(text: &'static str, theme: Theme) -> Stateful<Div> {
         .child(text)
 }
 
-fn row() -> Div {
-    div().flex().items_center().gap(px(8.0))
+/// An on/off switch named `name`, which UI Automation reads as a check box, on while `on`.
+fn switch(name: &'static str, on: bool, theme: Theme) -> Stateful<Div> {
+    div()
+        .id(name)
+        .focusable()
+        .tab_stop(true)
+        .role(Role::CheckBox)
+        .aria_label(name)
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .map(|element| with_tooltip(element, tooltip_text(name, None), theme))
+        .map(|switch| filled(switch, ControlFill::Neutral, theme))
+        .w(px(36.0))
+        .h(px(20.0))
+        .p(px(1.0))
+        .flex()
+        .items_center()
+        .rounded_full()
+        .border_1()
+        .border_color(theme.hairline)
+        .when(on, |switch| switch.bg(theme.accent).justify_end())
+        .when(!on, |switch| switch.bg(theme.hover).justify_start())
+        .child(div().size(px(16.0)).rounded_full().bg(if on {
+            theme.on_accent
+        } else {
+            theme.text
+        }))
 }
 
-fn label(text: &'static str, theme: Theme) -> Div {
-    div()
-        .w(px(120.0))
-        .text_color(theme.text)
-        .text_size(px(13.0))
-        .child(text)
+/// A small button named `name` showing the reset icon.
+fn reset_button(name: &str, theme: Theme) -> Stateful<Div> {
+    control(name, name, Role::Button, false, theme)
+        .px(px(6.0))
+        .child(icon_of("rotate-ccw", theme.text))
 }
 
 /// A focusable control named `name` for UI Automation, reachable by Tab, activated by click,
@@ -756,46 +949,4 @@ fn button(id: &str, name: &str, text: &str, pressed: bool, theme: Theme) -> Stat
         .border_color(theme.hairline)
         .justify_center()
         .child(text.to_owned())
-}
-
-/// A labelled radio group with `current` checked, setting its field through `set` when picked.
-fn radio_group<T: Copy + PartialEq + 'static, const N: usize>(
-    name: &'static str,
-    choices: [(T, &'static str); N],
-    current: T,
-    theme: Theme,
-    cx: &mut Context<SettingsView>,
-    set: fn(&mut Settings, T),
-) -> impl IntoElement + use<T, N> {
-    let buttons = choices.map(|(choice, text)| {
-        let checked = choice == current;
-        control(
-            &format!("{name}: {text}"),
-            text,
-            Role::RadioButton,
-            checked,
-            theme,
-        )
-        .aria_toggled(if checked {
-            Toggled::True
-        } else {
-            Toggled::False
-        })
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.edit(|settings| set(settings, choice));
-            cx.notify();
-        }))
-        .child(text)
-    });
-    row().child(label(name, theme)).child(
-        div()
-            .id(name)
-            .role(Role::RadioGroup)
-            .aria_label(name)
-            .flex_1()
-            .flex()
-            .flex_wrap()
-            .gap(px(4.0))
-            .children(buttons),
-    )
 }
