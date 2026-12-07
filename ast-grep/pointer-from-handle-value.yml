@@ -7,7 +7,7 @@ message: >-
   state another way; a callback Windows invokes with our own value may carry an ignore comment
   saying why no other process can supply it.
 files:
-  - crates/cleanshot-win/src/**/*.rs
+  - crates/flickmark-win/src/**/*.rs
 rule:
   any:
     - pattern: $VALUE.0 as *mut $TYPE

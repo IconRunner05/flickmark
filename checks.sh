@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks the source tree, the winget manifest and what cleanshot.exe imports and is built with.
+# Checks the source tree, the winget manifest and what flickmark.exe imports and is built with.
 #   ./checks.sh                     Mac or Linux: builds a scan-only exe with cargo-xwin and
 #                                   scans its imports and headers.
 #   ./checks.sh --release-exe PATH  CI on windows-latest: scans the shipped exe.
@@ -28,11 +28,11 @@ delay_loaded_dlls=(
 
 case ${1:-} in
     --release-exe)
-        exe=${2:?--release-exe needs the path of cleanshot.exe}
+        exe=${2:?--release-exe needs the path of flickmark.exe}
         kind="release exe"
         ;;
     "")
-        exe=target/x86_64-pc-windows-msvc/scan-only/cleanshot.exe
+        exe=target/x86_64-pc-windows-msvc/scan-only/flickmark.exe
         kind="scan-only exe"
         known_dlls+=(d3dcompiler_47.dll)
         ;;
@@ -59,40 +59,40 @@ fail_each() {
 roots=(crates/*/src/lib.rs crates/*/src/main.rs)
 [[ ${#roots[@]} -gt 0 ]] || fail "no crate roots were found under crates/, so the unsafe scan did not run."
 for root in "${roots[@]}"; do
-    [[ $root == crates/cleanshot-win/* ]] && continue
+    [[ $root == crates/flickmark-win/* ]] && continue
     grep -qF '#![forbid(unsafe_code)]' "$root" || fail "$root lacks #![forbid(unsafe_code)]."
 done
 # git grep exits 1 for no match; anything higher is a scan that did not run.
-unsafe_hits=$({ git grep -n -w unsafe -- 'crates/*.rs' ':!crates/cleanshot-win/' || [[ $? -eq 1 ]]; } | cut -d: -f1,2)
-fail_each "unsafe outside crates/cleanshot-win at " "$unsafe_hits"
+unsafe_hits=$({ git grep -n -w unsafe -- 'crates/*.rs' ':!crates/flickmark-win/' || [[ $? -eq 1 ]]; } | cut -d: -f1,2)
+fail_each "unsafe outside crates/flickmark-win at " "$unsafe_hits"
 
 # Only @VERSION@ and @SHA256@ are left for a release to fill, so the rest of each winget file
 # must already be what ships.
 winget_line() {
-    grep -qxF -- "$2" "winget/Cleanshot.Cleanshot.$1" || fail "winget/Cleanshot.Cleanshot.$1 lacks the line \"$2\"."
+    grep -qxF -- "$2" "winget/Flickmark.Flickmark.$1" || fail "winget/Flickmark.Flickmark.$1 lacks the line \"$2\"."
 }
 license=$(sed -n 's/^license = "\(.*\)"$/\1/p' Cargo.toml)
 for file in yaml installer.yaml locale.en-US.yaml; do
-    winget_line "$file" 'PackageIdentifier: Cleanshot.Cleanshot'
+    winget_line "$file" 'PackageIdentifier: Flickmark.Flickmark'
     winget_line "$file" 'PackageVersion: "@VERSION@"'
     winget_line "$file" 'ManifestVersion: 1.12.0'
 done
 winget_line installer.yaml 'InstallerType: portable'
-winget_line installer.yaml '  - cleanshot'
+winget_line installer.yaml '  - flickmark'
 # Windows 11 22H2.
 winget_line installer.yaml 'MinimumOSVersion: 10.0.22621.0'
 winget_line installer.yaml '  - Architecture: x64'
-winget_line installer.yaml '    InstallerUrl: https://github.com/IconRunner05/cleanshot/releases/download/v@VERSION@/cleanshot-@VERSION@-x64.exe'
+winget_line installer.yaml '    InstallerUrl: https://github.com/IconRunner05/flickmark/releases/download/v@VERSION@/flickmark-@VERSION@-x64.exe'
 winget_line installer.yaml '    InstallerSha256: "@SHA256@"'
-grep -qF 'cp "$RUNNER_TEMP/exe/cleanshot.exe" "dist/cleanshot-$VERSION-x64.exe"' .github/workflows/release.yml ||
-    fail "release.yml no longer names the exe cleanshot-\$VERSION-x64.exe, the name the winget InstallerUrl downloads."
-winget_line locale.en-US.yaml 'Publisher: Cleanshot'
+grep -qF 'cp "$RUNNER_TEMP/exe/flickmark.exe" "dist/flickmark-$VERSION-x64.exe"' .github/workflows/release.yml ||
+    fail "release.yml no longer names the exe flickmark-\$VERSION-x64.exe, the name the winget InstallerUrl downloads."
+winget_line locale.en-US.yaml 'Publisher: Flickmark'
 winget_line locale.en-US.yaml "License: $license"
 
-for crate in cleanshot-win cleanshot-editor; do
-    features=$(cargo tree --locked -p cleanshot-app --target x86_64-pc-windows-msvc -e features -i "$crate")
+for crate in flickmark-win flickmark-editor; do
+    features=$(cargo tree --locked -p flickmark-app --target x86_64-pc-windows-msvc -e features -i "$crate")
     grep -qF "$crate feature \"field-test\"" <<<"$features" &&
-        fail "cleanshot-app turns on $crate's field-test feature, so field-test code could ship in cleanshot.exe."
+        fail "flickmark-app turns on $crate's field-test feature, so field-test code could ship in flickmark.exe."
 done
 
 if [[ $kind == "scan-only exe" ]]; then
@@ -106,7 +106,7 @@ if [[ $kind == "scan-only exe" ]]; then
     CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$lld_link" \
         CC_x86_64_pc_windows_msvc="$llvm_bin/clang-cl" \
         AR_x86_64_pc_windows_msvc="$llvm_bin/llvm-lib" \
-        cargo xwin build --profile scan-only --locked --target x86_64-pc-windows-msvc -p cleanshot-app
+        cargo xwin build --profile scan-only --locked --target x86_64-pc-windows-msvc -p flickmark-app
 fi
 
 imports=$("$llvm_bin/llvm-readobj" --coff-imports "$exe")

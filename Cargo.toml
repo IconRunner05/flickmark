@@ -6,14 +6,14 @@ members = ["crates/*"]
 version = "1.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/IconRunner05/cleanshot"
+repository = "https://github.com/IconRunner05/flickmark"
 publish = false
 
 [workspace.dependencies]
-cleanshot-core = { path = "crates/cleanshot-core" }
-cleanshot-render = { path = "crates/cleanshot-render" }
-cleanshot-win = { path = "crates/cleanshot-win" }
-cleanshot-editor = { path = "crates/cleanshot-editor" }
+flickmark-core = { path = "crates/flickmark-core" }
+flickmark-render = { path = "crates/flickmark-render" }
+flickmark-win = { path = "crates/flickmark-win" }
+flickmark-editor = { path = "crates/flickmark-editor" }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }

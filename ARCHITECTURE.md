@@ -1,7 +1,7 @@
 # Architecture
 
-Cleanshot is a screenshot and markup tool for Windows 11 (22H2 or later, x64). It ships as one
-portable `cleanshot.exe`: no installer, no admin rights, no DLLs beside it. It's written in Rust,
+Flickmark is a screenshot and markup tool for Windows 11 (22H2 or later, x64). It ships as one
+portable `flickmark.exe`: no installer, no admin rights, no DLLs beside it. It's written in Rust,
 with [GPUI](https://github.com/zed-industries/zed) for the editor and direct Win32, Direct2D and
 DXGI calls for capture and the overlay.
 
@@ -9,13 +9,13 @@ DXGI calls for capture and the overlay.
 
 | Crate | Owns |
 | --- | --- |
-| `cleanshot-core` | The document, shapes, commands and undo, and the settings types. Pure Rust: no OS calls, no I/O. |
-| `cleanshot-render` | Flattening a document to pixels, redaction and encoding, drawn with tiny-skia. Golden image tests. |
-| `cleanshot-win` | Every Windows call: capture, the overlay, clipboard, DPI, files, registry. The only crate with `unsafe`. |
-| `cleanshot-editor` | The GPUI editor and settings windows. |
-| `cleanshot-app` | `main`, start-up, the tray, hotkeys, and the wiring between the others. |
+| `flickmark-core` | The document, shapes, commands and undo, and the settings types. Pure Rust: no OS calls, no I/O. |
+| `flickmark-render` | Flattening a document to pixels, redaction and encoding, drawn with tiny-skia. Golden image tests. |
+| `flickmark-win` | Every Windows call: capture, the overlay, clipboard, DPI, files, registry. The only crate with `unsafe`. |
+| `flickmark-editor` | The GPUI editor and settings windows. |
+| `flickmark-app` | `main`, start-up, the tray, hotkeys, and the wiring between the others. |
 
-`cleanshot-fieldtest` is a probe that CI runs on a real Windows runner. It's never published.
+`flickmark-fieldtest` is a probe that CI runs on a real Windows runner. It's never published.
 
 Dependencies point one way. `core` depends on nothing in the workspace. `render` and `win` depend
 on `core`, `editor` on `core` and `render`, and `app` on all four.
@@ -36,11 +36,11 @@ There's no async runtime. Concurrency is GPUI's executor and plain threads with 
 
 - No network code. No telemetry, no update checks.
 - No launching other programs.
-- `unsafe` only in `cleanshot-win`, each block with a `// SAFETY:` comment.
+- `unsafe` only in `flickmark-win`, each block with a `// SAFETY:` comment.
 - Redaction is destructive: the covered pixels are replaced in every copy and save, and the
   originals aren't kept underneath.
 - No temp files and no capture history. Pixels stay in memory until you copy or save them.
-- The only file we parse is our own `cleanshot.toml`, read into fixed fields with a size limit. No
+- The only file we parse is our own `flickmark.toml`, read into fixed fields with a size limit. No
   window message carries a payload.
 
 ## Threat model
@@ -72,7 +72,7 @@ host:
 
 ```sh
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --target host-tuple -p cleanshot-core -p cleanshot-render
+cargo test --target host-tuple -p flickmark-core -p flickmark-render
 ```
 
 Everything that needs Windows, including the editor's and the app's tests and the scan of the
@@ -82,5 +82,5 @@ Golden images live in `tests/golden/`. After a change to the output that's meant
 them with:
 
 ```sh
-cargo test --target host-tuple -p cleanshot-render --test golden -- --bless
+cargo test --target host-tuple -p flickmark-render --test golden -- --bless
 ```

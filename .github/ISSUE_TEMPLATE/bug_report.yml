@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Cleanshot does not work as it should.
+description: Something in Flickmark does not work as it should.
 labels: [bug]
 body:
   - type: markdown
@@ -10,7 +10,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Cleanshot version
+      label: Flickmark version
       description: The version in the exe's file name, or in its Properties > Details.
       placeholder: 1.0.0
     validations:

@@ -3,8 +3,8 @@ language: rust
 severity: error
 message: A public item in core or render needs a /// doc comment saying its contract.
 files:
-  - crates/cleanshot-core/src/**/*.rs
-  - crates/cleanshot-render/src/**/*.rs
+  - crates/flickmark-core/src/**/*.rs
+  - crates/flickmark-render/src/**/*.rs
 rule:
   all:
     - any:

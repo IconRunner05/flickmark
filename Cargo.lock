@@ -315,67 +315,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cleanshot-app"
-version = "1.1.0"
-dependencies = [
- "cleanshot-core",
- "cleanshot-editor",
- "cleanshot-render",
- "cleanshot-win",
-]
-
-[[package]]
-name = "cleanshot-core"
-version = "1.1.0"
-dependencies = [
- "thiserror",
- "toml",
-]
-
-[[package]]
-name = "cleanshot-editor"
-version = "1.1.0"
-dependencies = [
- "cleanshot-core",
- "cleanshot-render",
- "futures",
- "gpui",
- "gpui_windows",
- "image",
- "raw-window-handle",
- "smallvec",
- "thiserror",
-]
-
-[[package]]
-name = "cleanshot-fieldtest"
-version = "1.1.0"
-dependencies = [
- "cleanshot-editor",
- "cleanshot-win",
-]
-
-[[package]]
-name = "cleanshot-render"
-version = "1.1.0"
-dependencies = [
- "cleanshot-core",
- "image",
- "thiserror",
- "tiny-skia",
-]
-
-[[package]]
-name = "cleanshot-win"
-version = "1.1.0"
-dependencies = [
- "cleanshot-core",
- "thiserror",
- "windows",
- "windows-core",
-]
-
-[[package]]
 name = "collections"
 version = "0.1.0"
 source = "git+https://github.com/zed-industries/zed?rev=14b7b0ef3764d62a85070c8b5ccea105a2ad3235#14b7b0ef3764d62a85070c8b5ccea105a2ad3235"
@@ -654,6 +593,67 @@ dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
  "zlib-rs",
+]
+
+[[package]]
+name = "flickmark-app"
+version = "1.1.0"
+dependencies = [
+ "flickmark-core",
+ "flickmark-editor",
+ "flickmark-render",
+ "flickmark-win",
+]
+
+[[package]]
+name = "flickmark-core"
+version = "1.1.0"
+dependencies = [
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "flickmark-editor"
+version = "1.1.0"
+dependencies = [
+ "flickmark-core",
+ "flickmark-render",
+ "futures",
+ "gpui",
+ "gpui_windows",
+ "image",
+ "raw-window-handle",
+ "smallvec",
+ "thiserror",
+]
+
+[[package]]
+name = "flickmark-fieldtest"
+version = "1.1.0"
+dependencies = [
+ "flickmark-editor",
+ "flickmark-win",
+]
+
+[[package]]
+name = "flickmark-render"
+version = "1.1.0"
+dependencies = [
+ "flickmark-core",
+ "image",
+ "thiserror",
+ "tiny-skia",
+]
+
+[[package]]
+name = "flickmark-win"
+version = "1.1.0"
+dependencies = [
+ "flickmark-core",
+ "thiserror",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/cleanshot.svg" width="96" height="96" alt="Cleanshot icon">
+  <img src="assets/flickmark.svg" width="96" height="96" alt="Flickmark icon">
 </p>
 
-<h1 align="center">Cleanshot</h1>
+<h1 align="center">Flickmark</h1>
 
 <p align="center">
   A fast, private screenshot and markup tool for Windows 11.<br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/IconRunner05/cleanshot/actions/workflows/ci.yml"><img src="https://github.com/IconRunner05/cleanshot/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/IconRunner05/flickmark/actions/workflows/ci.yml"><img src="https://github.com/IconRunner05/flickmark/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="#licence"><img src="https://img.shields.io/badge/licence-MIT%20or%20Apache--2.0-blue" alt="Licence: MIT or Apache-2.0"></a>
   <img src="https://img.shields.io/badge/Windows%2011-22H2%2B%20x64-0A84FF" alt="Windows 11 22H2 or later, x64">
 </p>
@@ -37,10 +37,10 @@
 
 ## Install
 
-1. Download `cleanshot-X.Y.Z-x64.exe` from the
-   [latest release](https://github.com/IconRunner05/cleanshot/releases).
+1. Download `flickmark-X.Y.Z-x64.exe` from the
+   [latest release](https://github.com/IconRunner05/flickmark/releases).
 2. Put it anywhere you like, for example in a `Tools` folder or on a USB stick, and run it.
-   Cleanshot sits in the tray, ready for a hotkey.
+   Flickmark sits in the tray, ready for a hotkey.
 
 Versions follow [Semantic Versioning](https://semver.org/): a new middle number adds features,
 a new last number only fixes things. [CHANGELOG.md](CHANGELOG.md) and each release's notes say
@@ -51,7 +51,7 @@ Windows SmartScreen may warn on the first run. Choose **More info**, then **Run 
 To check that a download is the one this repository built, see
 [Checking a download](SECURITY.md#checking-a-download).
 
-To start Cleanshot when you sign in, turn on **Start with Windows** in its settings.
+To start Flickmark when you sign in, turn on **Start with Windows** in its settings.
 
 ## Use
 
@@ -65,10 +65,10 @@ To start Cleanshot when you sign in, turn on **Start with Windows** in its setti
 | Shift+PrtSc | The last region again, with no overlay |
 | Ctrl+Shift+5 | Opens the capture panel: mode, countdown and options |
 
-Windows 11 normally gives PrtSc to the Snipping Tool. While that is on, Cleanshot uses
+Windows 11 normally gives PrtSc to the Snipping Tool. While that is on, Flickmark uses
 **Ctrl+Shift+4** for a region instead and says so in a tray message. To give PrtSc to
-Cleanshot, turn off **Use the Print screen key to open screen capture** in Windows Settings >
-Accessibility > Keyboard, then restart Cleanshot.
+Flickmark, turn off **Use the Print screen key to open screen capture** in Windows Settings >
+Accessibility > Keyboard, then restart Flickmark.
 
 Every hotkey can be changed in the settings window. Double-clicking the tray icon also captures
 a region.
@@ -126,14 +126,14 @@ its own look, across restarts too.
 
 ## Settings
 
-Open **Settings** from the tray menu. Changes are kept at once in `cleanshot.toml`:
+Open **Settings** from the tray menu. Changes are kept at once in `flickmark.toml`:
 
-- `%APPDATA%\Cleanshot\cleanshot.toml` normally, or
-- `cleanshot.toml` beside `cleanshot.exe`, if one is there. Put an empty file there to run
-  Cleanshot portably, for example from a USB stick. A file there that Windows marks as
+- `%APPDATA%\Flickmark\flickmark.toml` normally, or
+- `flickmark.toml` beside `flickmark.exe`, if one is there. Put an empty file there to run
+  Flickmark portably, for example from a USB stick. A file there that Windows marks as
   downloaded from the internet is ignored until you choose **Unblock** in its Properties.
 
-The file can also be edited by hand while Cleanshot is closed:
+The file can also be edited by hand while Flickmark is closed:
 
 ```toml
 save_folder = 'D:\Screenshots'   # default: Pictures\Screenshots
@@ -154,19 +154,19 @@ capture_panel = "Ctrl+Shift+5"
 ```
 
 A hotkey is any of `Ctrl`, `Alt`, `Shift` and `Win`, then one key (`A`-`Z`, `0`-`9`,
-`F1`-`F24` or `PrtSc`), joined by `+`. A value Cleanshot cannot use falls back to its default,
+`F1`-`F24` or `PrtSc`), joined by `+`. A value Flickmark cannot use falls back to its default,
 and a tray message names it.
 
 ## For IT administrators
 
-- **Group Policy.** Each release includes `Cleanshot.admx` and `Cleanshot.adml`. Copy them to
+- **Group Policy.** Each release includes `Flickmark.admx` and `Flickmark.adml`. Copy them to
   `C:\Windows\PolicyDefinitions` (the `.adml` into `en-US`) or your central store. The policies
-  under **Cleanshot** fix the save folder, allow copying only, force PNG, or keep the settings
-  window closed. They are read from `HKLM\SOFTWARE\Policies\Cleanshot`.
+  under **Flickmark** fix the save folder, allow copying only, force PNG, or keep the settings
+  window closed. They are read from `HKLM\SOFTWARE\Policies\Flickmark`.
 - **Security review.** [docs/security.md](docs/security.md) lists everything the exe reads,
   writes and accepts, and which CI gate or test holds each claim.
-- **Removal.** Exit Cleanshot from the tray, delete the exe, and delete `%APPDATA%\Cleanshot`
-  (or the `cleanshot.toml` beside the exe). If Start with Windows was on, turn it off first.
+- **Removal.** Exit Flickmark from the tray, delete the exe, and delete `%APPDATA%\Flickmark`
+  (or the `flickmark.toml` beside the exe). If Start with Windows was on, turn it off first.
 
 ## Building from source
 
@@ -187,8 +187,8 @@ are unsigned pre-releases until the first signed release.
 
 Team roles:
 
-- Authors and committers: the [repository's contributors](https://github.com/IconRunner05/cleanshot/graphs/contributors)
-- Reviewers: the [repository's contributors](https://github.com/IconRunner05/cleanshot/graphs/contributors)
+- Authors and committers: the [repository's contributors](https://github.com/IconRunner05/flickmark/graphs/contributors)
+- Reviewers: the [repository's contributors](https://github.com/IconRunner05/flickmark/graphs/contributors)
 - Approvers: [IconRunner05](https://github.com/IconRunner05)
 
 ## Privacy policy

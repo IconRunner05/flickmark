@@ -1,0 +1,15 @@
+[package]
+name = "flickmark-fieldtest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+# One manifest for the probe and flickmark.exe, so the probe loads the same comctl32.
+build = "../flickmark-app/build.rs"
+
+[dependencies]
+flickmark-editor = { workspace = true, features = ["field-test"] }
+flickmark-win = { workspace = true, features = ["field-test"] }
+
+[lints]
+workspace = true

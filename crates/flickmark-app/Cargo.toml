@@ -1,0 +1,67 @@
+[package]
+name = "flickmark-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "flickmark"
+path = "src/main.rs"
+
+[[test]]
+name = "accessibility"
+harness = false
+
+[[test]]
+name = "toolbar_automation"
+harness = false
+
+[[test]]
+name = "toolbar_saving_off"
+harness = false
+
+[[test]]
+name = "text_drift"
+harness = false
+
+[[test]]
+name = "thumbnail_automation"
+harness = false
+
+[[test]]
+name = "settings_automation"
+harness = false
+
+[[test]]
+name = "closing"
+harness = false
+
+[[test]]
+name = "picker_drag"
+harness = false
+
+[[test]]
+name = "caption_fit"
+harness = false
+
+[[test]]
+name = "expand_collapse"
+harness = false
+
+[[test]]
+name = "minimap_redaction"
+harness = false
+
+[dependencies]
+flickmark-core.workspace = true
+flickmark-render.workspace = true
+flickmark-win.workspace = true
+flickmark-editor.workspace = true
+
+[dev-dependencies]
+flickmark-win = { workspace = true, features = ["ui-automation-test", "drift-test"] }
+flickmark-editor = { workspace = true, features = ["drift-test"] }
+
+[lints]
+workspace = true

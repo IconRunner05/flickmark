@@ -16,7 +16,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Every CI gate, and the release exe they scanned, uploaded as cleanshot-exe.
+  # Every CI gate, and the release exe they scanned, uploaded as flickmark-exe.
   ci:
     uses: ./.github/workflows/ci.yml
 
@@ -34,9 +34,9 @@ jobs:
         id: version
         shell: bash
         run: |
-          version=$(cargo pkgid -p cleanshot-app | sed 's/.*[#@]//')
+          version=$(cargo pkgid -p flickmark-app | sed 's/.*[#@]//')
           if [[ $GITHUB_REF == refs/tags/* && $GITHUB_REF_NAME != "v$version" ]]; then
-            echo "FAIL: the tag is $GITHUB_REF_NAME but cleanshot-app is version $version"
+            echo "FAIL: the tag is $GITHUB_REF_NAME but flickmark-app is version $version"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -53,14 +53,14 @@ jobs:
       - name: Download the scanned exe
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cleanshot-exe
+          name: flickmark-exe
           path: ${{ runner.temp }}/exe
 
       - name: Install cargo-cyclonedx
         run: cargo install --locked cargo-cyclonedx@0.5.9
 
       - name: Group Policy template XML
-        run: python3 -c 'import sys, xml.dom.minidom; [xml.dom.minidom.parse(path) for path in sys.argv[1:]]' policy/Cleanshot.admx policy/en-US/Cleanshot.adml
+        run: python3 -c 'import sys, xml.dom.minidom; [xml.dom.minidom.parse(path) for path in sys.argv[1:]]' policy/Flickmark.admx policy/en-US/Flickmark.adml
 
       - name: Assemble the release files
         shell: bash
@@ -68,23 +68,23 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir dist
-          cp "$RUNNER_TEMP/exe/cleanshot.exe" "dist/cleanshot-$VERSION-x64.exe"
+          cp "$RUNNER_TEMP/exe/flickmark.exe" "dist/flickmark-$VERSION-x64.exe"
           # The manifest names this exe's own checksum.
-          sha=$(sha256sum "dist/cleanshot-$VERSION-x64.exe" | cut -d' ' -f1)
+          sha=$(sha256sum "dist/flickmark-$VERSION-x64.exe" | cut -d' ' -f1)
           for template in winget/*.yaml; do
             sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHA256@/$sha/g" "$template" > "dist/${template#winget/}"
           done
           if grep -n '@VERSION@\|@SHA256@' dist/*.yaml; then echo "FAIL: a winget placeholder is left"; exit 1; fi
           # Group Policy pairs an .adml with its .admx by name, so neither carries the version.
-          cp policy/Cleanshot.admx policy/en-US/Cleanshot.adml dist/
-          cargo cyclonedx --manifest-path crates/cleanshot-app/Cargo.toml --format json \
+          cp policy/Flickmark.admx policy/en-US/Flickmark.adml dist/
+          cargo cyclonedx --manifest-path crates/flickmark-app/Cargo.toml --format json \
             --spec-version 1.5 --target x86_64-pc-windows-msvc --override-filename sbom
-          cp crates/cleanshot-app/sbom.json "dist/cleanshot-$VERSION-x64.cdx.json"
+          cp crates/flickmark-app/sbom.json "dist/flickmark-$VERSION-x64.cdx.json"
           cd dist
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
-          listed=$(grep " cleanshot-$VERSION-x64.exe\$" SHA256SUMS | cut -d' ' -f1)
-          grep -qxF "    InstallerSha256: \"$listed\"" Cleanshot.Cleanshot.installer.yaml ||
+          listed=$(grep " flickmark-$VERSION-x64.exe\$" SHA256SUMS | cut -d' ' -f1)
+          grep -qxF "    InstallerSha256: \"$listed\"" Flickmark.Flickmark.installer.yaml ||
             { echo "FAIL: the winget manifest's InstallerSha256 is not the exe's line in SHA256SUMS"; exit 1; }
 
       - name: Release or pre-release
@@ -99,7 +99,7 @@ jobs:
           if struct.unpack_from("<H", image, header)[0] != 0x20B:
               sys.exit("FAIL: the exe is not a 64-bit PE image")
           # The certificate table is data directory 4 of a PE32+ optional header; a signature fills it.
-          print("true" if struct.unpack_from("<I", image, header + 148)[0] else "false")' "dist/cleanshot-$VERSION-x64.exe")
+          print("true" if struct.unpack_from("<I", image, header + 148)[0] else "false")' "dist/flickmark-$VERSION-x64.exe")
           if [[ $VERSION == *-* ]]; then
             prerelease=true why="v$VERSION is a pre-release version"
           elif [[ $signed == false ]]; then
@@ -114,7 +114,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/cleanshot-${{ steps.version.outputs.version }}-x64.exe
+          subject-path: dist/flickmark-${{ steps.version.outputs.version }}-x64.exe
 
       - name: Publish
         if: startsWith(github.ref, 'refs/tags/')
@@ -125,7 +125,7 @@ jobs:
           PRERELEASE: ${{ steps.kind.outputs.prerelease }}
         run: >
           gh release create "$GITHUB_REF_NAME" dist/*
-          --verify-tag --prerelease="$PRERELEASE" --title "Cleanshot $VERSION"
+          --verify-tag --prerelease="$PRERELEASE" --title "Flickmark $VERSION"
           --notes-file "$RUNNER_TEMP/notes.md"
 
       - name: Upload the release files of a manual run
@@ -147,18 +147,18 @@ jobs:
       - name: Download the scanned exe
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cleanshot-exe
+          name: flickmark-exe
           path: kit
 
       - name: Build the budget kit
         shell: bash
         run: |
-          cargo build --release --locked -p cleanshot-fieldtest
-          test_exe=$(cargo test --release --locked -p cleanshot-app --bin cleanshot --no-run --message-format json \
+          cargo build --release --locked -p flickmark-fieldtest
+          test_exe=$(cargo test --release --locked -p flickmark-app --bin flickmark --no-run --message-format json \
             | jq -r 'select(.reason == "compiler-artifact" and .profile.test) | .executable')
-          cp target/x86_64-pc-windows-msvc/release/cleanshot-fieldtest.exe kit/
+          cp target/x86_64-pc-windows-msvc/release/flickmark-fieldtest.exe kit/
           cp "$test_exe" kit/copy_test.exe
-          cp crates/cleanshot-fieldtest/budgets.bat kit/
+          cp crates/flickmark-fieldtest/budgets.bat kit/
 
       - name: Trial run of the budget kit
         shell: bash
@@ -175,12 +175,12 @@ jobs:
           done
           (( ${#missing[@]} == 0 )) || { printf 'FAIL: results.txt has no verdict for %s\n' "${missing[@]}"; exit 1; }
           left=$(ls -A | LC_ALL=C sort | tr '\n' ' ')
-          expected="budgets.bat cleanshot-fieldtest.exe cleanshot.exe copy_test.exe results.txt "
+          expected="budgets.bat flickmark-fieldtest.exe flickmark.exe copy_test.exe results.txt "
           [[ $left == "$expected" ]] || { echo "FAIL: the kit folder holds ${left}"; exit 1; }
 
       - name: Upload the budget kit
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cleanshot-budget-kit
+          name: flickmark-budget-kit
           path: kit/
           if-no-files-found: error
