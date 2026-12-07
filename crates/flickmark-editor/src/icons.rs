@@ -68,3 +68,30 @@ pub(crate) fn icon_of(icon: &str, color: Rgba) -> impl IntoElement {
         .size(ICON)
         .text_color(color)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ICONS;
+
+    #[test]
+    fn the_notices_name_every_embedded_icon_and_no_other() {
+        let notices = include_str!("../../../THIRD_PARTY_NOTICES.md");
+        let row = notices
+            .lines()
+            .find_map(|line| line.strip_prefix("| Lucide icons: "))
+            .expect("THIRD_PARTY_NOTICES.md has a Lucide icons row");
+        let mut listed: Vec<&str> = row.split(" |").next().unwrap().split(", ").collect();
+        let mut embedded: Vec<&str> = ICONS.iter().map(|(name, _)| *name).collect();
+        listed.sort_unstable();
+        embedded.sort_unstable();
+        assert_eq!(listed, embedded);
+    }
+
+    #[test]
+    fn every_icon_has_the_notices_stroke_width() {
+        for (name, svg) in ICONS {
+            let svg = std::str::from_utf8(svg).unwrap();
+            assert!(svg.contains("stroke-width=\"2.25\""), "{name}");
+        }
+    }
+}
