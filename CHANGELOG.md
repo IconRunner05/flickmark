@@ -4,49 +4,7 @@ Notable changes in each release. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
-
-### Added
-
-- In the editor, Ctrl-drag a shape to drag out a copy of it.
-- In the editor, Ctrl+C with a shape selected copies the shape and Ctrl+V pastes it, a little
-  further down and right each time. With nothing selected, Ctrl+C copies the image as before,
-  and the Copy button always does.
-- The settings window shows the address of the GitHub repository, with a button to copy it.
-
-### Changed
-
-- The app is now called Flickmark, and its repository is `IconRunner05/flickmark`. Settings
-  live in `%APPDATA%\Flickmark\flickmark.toml` and the policy key is
-  `HKLM\SOFTWARE\Policies\Flickmark`. Settings from earlier versions are not carried over: set
-  them again, and turn Start with Windows off in the old version before removing it.
-
-## 1.1.0 (2026-11-13)
-
-Small improvements to capturing, the editor and the settings window. Settings files from 1.0.0
-are read as before.
-
-### Added
-
-- In the capture toolbar, C copies, S saves and Shift+S opens Save As.
-- After capture can now open the editor: a region opens in it as soon as you let go of the
-  mouse.
-- The capture toolbar can sit at the top of the screen instead of the bottom, and it follows
-  the pointer to whichever monitor it is on.
-- Text can have a box behind it, in a colour of its own, with the border drawn round the box.
-- Filled shapes, text boxes, speech bubbles and numbered steps have an opacity slider.
-- The settings window shows which version of Flickmark is running.
-
-### Changed
-
-- With After capture set to Copy, a region or a window you click is now copied as soon as you
-  let go of the mouse, instead of waiting at the toolbar. Choose Show the toolbar to keep the
-  old behaviour for regions.
-- The spotlight remembers how dark it was, like every other tool setting.
-- The editor window resizes to fit the image when a crop is applied or undone.
-- The settings window opens tall enough to show all of its settings, where the screen allows.
-
-## 1.0.0 (2026-11-10)
+## 1.0.0 (2026-12-07)
 
 The first release. Flickmark is a screenshot and markup tool for Windows 11, in one portable
 exe with no installer, no admin rights and no network access. This build is not code-signed
@@ -55,17 +13,31 @@ signed builds are in place.
 
 - Capture a region, a window, a full screen or the last region from a hotkey, the tray or
   the capture panel, with an optional countdown. The screen freezes while you choose.
+- After a capture, show the toolbar, copy at once or open the editor. In the toolbar, C
+  copies, S saves and Shift+S opens Save As. The toolbar sits at the bottom or the top of the
+  screen and follows the pointer to whichever monitor it is on.
 - A thumbnail follows each capture, to copy it, save it, drag it into another program or
   open it in the editor.
 - Mark up with arrows, lines, rectangles, ellipses, text, numbered steps, speech bubbles,
   the highlighter, the spotlight and crop. Shapes stay editable, and every step can be undone.
+  Text can have a box behind it; filled shapes, text boxes, speech bubbles and numbered steps
+  have an opacity slider. Ctrl-drag a shape to drag out a copy; Ctrl+C and Ctrl+V copy and
+  paste a selected shape.
+- The editor's menus and panels blur the screenshot behind them, so their text stays easy to
+  read.
 - Redaction pixelates or blurs and is destructive: a copied or saved image holds the redacted
   pixels, not what was under them.
 - Copy to the clipboard or save to a folder you choose, with a file name from the date and
   time. A save never overwrites a file unless you say so.
-- Settings cover hotkeys, the save folder and format, what happens after a capture and
-  starting with Windows. A `flickmark.toml` beside the exe makes it portable.
+- Settings cover what happens after a capture, the toolbar's position, the thumbnail, starting
+  with Windows, the save folder and format, and hotkeys, in one window that changes them at
+  once. It shows the version and links to the source code and the issues page, which you copy
+  into your browser: Flickmark never starts another program. A `flickmark.toml` beside the
+  exe makes it portable.
 - Group Policy can turn saving off, tie it to one folder or fix its format.
 - Works with high-contrast themes, Narrator and the keyboard, at any display scale and across
   several monitors.
 - Writes no temp files and keeps no capture history.
+
+Flickmark was developed as Cleanshot. Settings from Cleanshot builds are not carried over: set
+them again, and turn Start with Windows off in the old build before removing it.
