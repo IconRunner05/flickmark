@@ -5,6 +5,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 
+use crate::frost::panel_background;
 use crate::theme::{CORNER, Theme};
 
 /// `element` showing `text` once the pointer has rested on it for `theme`'s tooltip delay, or
@@ -52,7 +53,7 @@ impl Render for Tooltip {
             .px(px(8.0))
             .py(px(4.0))
             .rounded(CORNER)
-            .bg(self.theme.material)
+            .child(panel_background(self.theme, CORNER - px(1.0)))
             .border_1()
             .border_color(self.theme.hairline)
             .text_color(self.theme.text)

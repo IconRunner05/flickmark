@@ -3,11 +3,12 @@ use std::time::Duration;
 
 use flickmark_core::{ContrastColors, chrome};
 use gpui::{
-    App, BoxShadow, Div, Global, InteractiveElement, Pixels, Rgba, Styled, WindowAppearance,
-    WindowBackgroundAppearance, div, hsla, point, px, rgba,
+    App, BoxShadow, Div, Global, InteractiveElement, ParentElement, Pixels, Rgba, Styled,
+    WindowAppearance, WindowBackgroundAppearance, div, hsla, point, px, rgba,
 };
 
 use crate::canvas::rgba as core_color;
+use crate::frost::panel_background;
 
 /// The editor's colours for one system appearance, and how long the pointer
 /// rests on a control before its tooltip shows.
@@ -39,6 +40,8 @@ pub(crate) struct Theme {
     pub frame: Rgba,
     /// Whether to leave off shadows and fading hovers, whose blends are no system colour.
     flat: bool,
+    /// Whether the window is glass, so panels over the capture may frost it.
+    glass: bool,
     /// `None` leaves the delay to GPUI.
     pub tooltip_delay: Option<Duration>,
 }
@@ -168,6 +171,7 @@ impl Theme {
                 scroll_thumb: SCROLL_THUMB,
                 frame: HANDLE,
                 flat: false,
+                glass,
                 tooltip_delay,
             },
             WindowAppearance::Light | WindowAppearance::VibrantLight => Self {
@@ -189,6 +193,7 @@ impl Theme {
                 scroll_thumb: SCROLL_THUMB,
                 frame: HANDLE,
                 flat: false,
+                glass,
                 tooltip_delay,
             },
         }
@@ -216,6 +221,7 @@ impl Theme {
             scroll_thumb: window_text,
             frame: highlight,
             flat: true,
+            glass: false,
             tooltip_delay,
         }
     }
@@ -225,6 +231,20 @@ impl Theme {
         if self.flat { Vec::new() } else { shadows }
     }
 
+    /// Whether panels over the capture frost it: on a glass window, never in high contrast.
+    pub(crate) fn glass(self) -> bool {
+        self.glass
+    }
+
+    /// What floating panels and tooltips are filled with: the material, made firmer so text
+    /// stays readable over a busy capture. An opaque material stays opaque.
+    pub(crate) fn panel_fill(self) -> Rgba {
+        Rgba {
+            a: self.material.a.max(PANEL_OPACITY),
+            ..self.material
+        }
+    }
+
     /// The opacity for a hover to fade a filled button to: `opacity`, or none of a fade in a
     /// high-contrast theme.
     pub(crate) fn hover_opacity(self, opacity: f32) -> f32 {
@@ -232,16 +252,21 @@ impl Theme {
     }
 }
 
-/// A floating panel: dark material, hairline border, soft shadow, 12 px corners,
-/// laying its children out in a row.
+/// How opaque a floating panel's fill is at least.
+const PANEL_OPACITY: f32 = 0.85;
+
+const PANEL_CORNER: Pixels = px(12.0);
+
+/// A floating panel: frosted capture under a firm fill, hairline border, soft shadow, 12 px
+/// corners, laying its children out in a row.
 pub(crate) fn panel(theme: Theme) -> Div {
     div()
         .occlude()
         .flex()
         .items_center()
         .p(px(6.0))
-        .rounded(px(12.0))
-        .bg(theme.material)
+        .rounded(PANEL_CORNER)
+        .child(panel_background(theme, PANEL_CORNER - px(1.0)))
         .border_1()
         .border_color(theme.hairline)
         .shadow(theme.shadows(vec![BoxShadow {

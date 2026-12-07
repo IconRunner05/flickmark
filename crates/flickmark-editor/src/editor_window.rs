@@ -25,6 +25,7 @@ use gpui::{
 use self::card::image_card;
 use crate::canvas::{OnPointer, Overlay, Previews, document_canvas, render_image};
 use crate::caption::{CaptionRow, min_width};
+use crate::frost::Frost;
 use crate::menu::MenuRow;
 use crate::placement::{MIN_HEIGHT, Placement, opening_size, refit_size};
 use crate::settings_window::settings_opener;
@@ -147,6 +148,8 @@ struct EditorView {
     /// How each tool draws, as the property strip sets it; not part of the document.
     looks: Looks,
     previews: Rc<Previews>,
+    /// Held for its lifetime: panels and the canvas reach it through this window.
+    _frost: Frost,
     log: Log,
     shift: bool,
     /// `None` while the image is fitted to the canvas, the default and Ctrl+0.
@@ -197,6 +200,7 @@ impl EditorView {
         let looks = remembered_looks(cx);
         let document = document.with_dim(looks.look(Tool::Spotlight).dim());
         let sized_for = document.kept_area();
+        let frost = Frost::new(Arc::clone(document.base()), Rc::clone(&log), window, cx);
         Self {
             glow: document.base().average_color(),
             base: render_image(document.base()),
@@ -213,6 +217,7 @@ impl EditorView {
             toolbar_menus: ToolbarMenus::new(cx),
             surface,
             previews: Rc::new(Previews::new(masks, Rc::clone(&log))),
+            _frost: frost,
             log,
             shift: false,
             sized_for,

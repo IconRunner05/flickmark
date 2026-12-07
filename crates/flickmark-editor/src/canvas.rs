@@ -15,6 +15,7 @@ use gpui::{
 };
 use smallvec::smallvec;
 
+use crate::frost::capture_drawn;
 use crate::placement::{Fit, Placement, fitted_placement, shown_area};
 use crate::text::paint_label;
 use crate::theme::Theme;
@@ -133,6 +134,7 @@ pub(crate) fn document_canvas(
                 bounds: shown_bounds,
             };
             let selected_shape = window.with_content_mask(Some(mask), |window| {
+                capture_drawn(fit.image_bounds, window.content_mask().bounds, window, cx);
                 let painted = window.paint_image(
                     fit.image_bounds,
                     fit.image_bounds,

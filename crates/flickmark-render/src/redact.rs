@@ -118,7 +118,7 @@ fn average(pixels: impl Iterator<Item = [u8; 4]>) -> [u8; 4] {
 
 /// Each pixel becomes the mean of the `radius` pixels either side of it, repeating the edge
 /// pixel past either end.
-fn box_blur(line: &[[u8; 4]], radius: usize) -> Vec<[u8; 4]> {
+pub(crate) fn box_blur(line: &[[u8; 4]], radius: usize) -> Vec<[u8; 4]> {
     let last = line.len() - 1;
     let padded = |index: usize| line[index.saturating_sub(radius).min(last)];
     let window = 2 * radius + 1;

@@ -6,6 +6,7 @@ mod canvas;
 mod caption;
 mod color_picker;
 mod editor_window;
+mod frost;
 mod icons;
 mod menu;
 mod placement;

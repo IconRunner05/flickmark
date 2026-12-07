@@ -22,7 +22,7 @@ pub use highlight::highlighted;
 pub use patch::Patch;
 pub use redact::redacted;
 pub use shadow::shape_shadow;
-pub use thumbnail::thumbnail;
+pub use thumbnail::{frosted, resampled, thumbnail};
 
 /// Why an export failed.
 #[derive(Debug, thiserror::Error)]
