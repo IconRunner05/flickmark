@@ -48,6 +48,7 @@ struct Tooltip {
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
+            .max_w(px(320.0))
             .px(px(8.0))
             .py(px(4.0))
             .rounded(CORNER)

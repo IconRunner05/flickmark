@@ -19,6 +19,7 @@ use gpui::{
 };
 
 use crate::caption::caption_row;
+use crate::icons::icon_of;
 use crate::text::register_inter;
 use crate::theme::{CORNER, ControlFill, Theme, WindowSurface, filled, window_surface};
 use crate::tooltip::{hover_time, with_tooltip};
@@ -357,7 +358,7 @@ impl Render for SettingsView {
                     .child(notice)
             }))
             .child(version)
-            .child(repository_row(theme, cx));
+            .child(links(theme, cx));
         div()
             .id("settings")
             .role(Role::Application)
@@ -517,31 +518,84 @@ impl SettingsView {
     }
 }
 
-/// The GitHub repository's address, shown and copied but never opened: Flickmark starts no
-/// other program, a browser included.
-fn repository_row(theme: Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
+const WHY_LINKS_ARE_COPIED: &str = "Flickmark cannot open links. For security it never starts \
+    another program, your browser included, and has no network code. Copy a link and paste it \
+    into your browser.";
+
+/// The GitHub repository's links, shown and copied but never opened: Flickmark starts no other
+/// program, a browser included.
+fn links(theme: Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
     div()
         .flex()
-        .items_center()
+        .flex_col()
         .gap(px(8.0))
+        .child(
+            row()
+                .text_color(theme.text)
+                .text_size(px(11.0))
+                .child("Copy a link and paste it into your browser.")
+                .child(
+                    control(
+                        "Why links are copied",
+                        WHY_LINKS_ARE_COPIED,
+                        Role::Button,
+                        false,
+                        theme,
+                    )
+                    .px(px(6.0))
+                    .child(icon_of("circle-question-mark", theme.text))
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.notice = Some(WHY_LINKS_ARE_COPIED.into());
+                        cx.notify();
+                    })),
+                ),
+        )
+        .child(link_row(
+            "Source code",
+            env!("CARGO_PKG_REPOSITORY"),
+            "the GitHub repository",
+            theme,
+            cx,
+        ))
+        .child(link_row(
+            "Report an issue or send feedback",
+            concat!(env!("CARGO_PKG_REPOSITORY"), "/issues"),
+            "the issues page",
+            theme,
+            cx,
+        ))
+}
+
+/// `title` over `address` and a button that copies it, telling the user it copied `what`.
+fn link_row(
+    title: &'static str,
+    address: &'static str,
+    what: &'static str,
+    theme: Theme,
+    cx: &mut Context<SettingsView>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
         .text_color(theme.text)
         .text_size(px(11.0))
-        .child(env!("CARGO_PKG_REPOSITORY"))
+        .child(title)
         .child(
-            button(
-                "Copy link",
-                "Copy the link to the GitHub repository",
-                "Copy link",
-                false,
-                theme,
-            )
-            .on_click(cx.listener(|view, _, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(
-                    env!("CARGO_PKG_REPOSITORY").to_owned(),
-                ));
-                view.notice = Some("Copied the link to the GitHub repository.".into());
-                cx.notify();
-            })),
+            row().child(div().flex_1().truncate().child(address)).child(
+                button(
+                    &format!("Copy link: {title}"),
+                    &format!("Copy the link to {what}"),
+                    "Copy link",
+                    false,
+                    theme,
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(address.to_owned()));
+                    view.notice = Some(format!("Copied the link to {what}.").into());
+                    cx.notify();
+                })),
+            ),
         )
 }
 
