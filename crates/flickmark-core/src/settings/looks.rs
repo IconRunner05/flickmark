@@ -219,7 +219,9 @@ fn property(setting: Setting, value: &Value, look: &Look) -> Option<Property> {
         Setting::TextSize => Some(Property::TextSize(typed(value)?)),
         Setting::Shadow => Some(Property::Shadow(value.as_bool()?)),
         Setting::Alignment => {
-            let (vertical, horizontal) = value.as_str()?.split_once('-')?;
+            let name = value.as_str()?;
+            // 1.0.0 wrote the text tool's alignment across only, as "left", "center" or "right".
+            let (vertical, horizontal) = name.split_once('-').unwrap_or(("top", name));
             offered(Property::Alignment(Alignment {
                 horizontal: horizontal_named(horizontal)?,
                 vertical: vertical_named(vertical)?,
@@ -530,6 +532,26 @@ pub(super) mod tests {
             "{written}"
         );
         assert_eq!(read(&written).0, looks);
+    }
+
+    #[test]
+    fn a_text_alignment_written_by_1_0_0_reads_as_the_top_of_the_box() {
+        for (written, horizontal) in [
+            ("left", Horizontal::Left),
+            ("center", Horizontal::Centre),
+            ("right", Horizontal::Right),
+        ] {
+            let (looks, problems) = read(&format!("[looks.text]\nalignment = '{written}'\n"));
+            assert_eq!(problems, [], "{written}");
+            assert_eq!(
+                looks.look(Tool::Text).alignment(),
+                Alignment {
+                    horizontal,
+                    vertical: Vertical::Top,
+                },
+                "{written}"
+            );
+        }
     }
 
     #[test]
