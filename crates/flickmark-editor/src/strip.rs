@@ -112,7 +112,6 @@ fn in_shape_group(setting: Setting) -> bool {
         | Setting::HighlightStrength
         | Setting::TextSize
         | Setting::Alignment
-        | Setting::HorizontalAlignment
         | Setting::Background
         | Setting::BackgroundColor
         | Setting::Opacity
@@ -142,14 +141,11 @@ fn setting_group(
         Setting::Shadow => check(look.shadow(), Property::Shadow(!look.shadow())),
         Setting::Border => check(look.border(), Property::Border(!look.border())),
         Setting::Background => check(look.background(), Property::Background(!look.background())),
-        Setting::Alignment | Setting::HorizontalAlignment => {
-            group(name, Role::Group, theme).child(AlignmentPicker {
-                setting,
-                look,
-                theme,
-                on_set,
-            })
-        }
+        Setting::Alignment => group(name, Role::Group, theme).child(AlignmentPicker {
+            look,
+            theme,
+            on_set,
+        }),
         Setting::Color | Setting::BorderColor | Setting::BackgroundColor => {
             group(name, Role::Group, theme).child(ColorField {
                 setting,
@@ -211,11 +207,10 @@ fn group_label(name: &'static str, theme: Theme) -> Div {
 /// What the strip calls the group of the shape's own shadow and border.
 const SHAPE: &str = "Shape";
 
-/// The button showing where text sits in its box, which opens a grid of `setting`'s choices,
+/// The button showing where text sits in its box, which opens a grid of the nine alignments,
 /// each drawn as where it puts the lines. A pick or a press outside the grid closes it.
 #[derive(IntoElement)]
 struct AlignmentPicker<F: Fn(Property, &mut Window, &mut App) + Clone + 'static> {
-    setting: Setting,
     look: Look,
     theme: Theme,
     on_set: F,
@@ -224,11 +219,11 @@ struct AlignmentPicker<F: Fn(Property, &mut Window, &mut App) + Clone + 'static>
 impl<F: Fn(Property, &mut Window, &mut App) + Clone + 'static> RenderOnce for AlignmentPicker<F> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
-            setting,
             look,
             theme,
             on_set,
         } = self;
+        let setting = Setting::Alignment;
         let open = window.use_keyed_state("alignment-grid", cx, |_, _| false);
         let shown = *open.read(cx);
         let set_open = move |entity: &Entity<bool>, value: bool, cx: &mut App| {

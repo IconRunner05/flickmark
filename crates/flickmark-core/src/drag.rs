@@ -7,7 +7,7 @@ use crate::selection::{
     BoxHandle, Handle, box_between, box_handle_at, dragged, handle_at, handles, inside, moved,
     resized, resized_box, shape_at,
 };
-use crate::text::{TextBlock, TextBlockError};
+use crate::text::{BoxSize, TextBlock, TextBlockError};
 use crate::text_edit::{TextFrame, TextOrigin};
 use crate::tool::Tool;
 
@@ -128,8 +128,7 @@ impl Drag {
         }
         let start = match tool {
             Tool::Select => None,
-            Tool::Text => Some(Start::Type(text_origin(hit, at, look))),
-            Tool::Bubble => Some(match hit.and_then(existing_text) {
+            Tool::Text | Tool::Bubble => Some(match hit.and_then(existing_text) {
                 Some(origin) => Start::Type(origin),
                 None => Start::Drag(Self::Draw {
                     tool,
@@ -189,12 +188,8 @@ impl Drag {
     pub fn typed_on_release(&self, tool: Tool) -> Option<TextOrigin> {
         let (original, from, to) = match self {
             Self::Move { original, from, to } => (original, from, to),
-            Self::Draw {
-                tool: Tool::Bubble,
-                look,
-                path,
-            } => return new_bubble(path, look),
-            Self::Draw { .. } | Self::Copy { .. } | Self::Resize { .. } | Self::Recrop { .. } => {
+            Self::Draw { tool, look, path } => return new_text_box(*tool, path, look),
+            Self::Copy { .. } | Self::Resize { .. } | Self::Recrop { .. } => {
                 return None;
             }
         };
@@ -216,31 +211,31 @@ impl Drag {
         }
     }
 
-    /// What the canvas shows for this drag now: the edit it makes if released, or for a bubble
-    /// being dragged out, its empty box.
+    /// What the canvas shows for this drag now: the edit it makes if released, or for a text
+    /// box or bubble being dragged out, its empty box.
     ///
     /// # Errors
     ///
-    /// [`TextBlockError::SizeNotPositive`] if the bubble's look has a size no text block can have.
+    /// [`TextBlockError::SizeNotPositive`] if the box's look has a size no text block can have.
     pub fn preview(
         &self,
         constrained: bool,
         measure: impl Fn(&str) -> f32,
     ) -> Result<Option<Command>, TextBlockError> {
         let Self::Draw {
-            tool: Tool::Bubble,
+            tool: tool @ (Tool::Text | Tool::Bubble),
             look,
             path,
         } = self
         else {
             return Ok(self.command(constrained, measure));
         };
-        let Some(origin) = new_bubble(path, look) else {
+        let Some(origin) = new_text_box(*tool, path, look) else {
             return Ok(None);
         };
         Ok(Some(Command::Add {
             shape: origin.frame().around(origin.block(String::new(), |_| 0.0)?),
-            style: look.style_for(Tool::Bubble),
+            style: look.style_for(*tool),
         }))
     }
 
@@ -403,19 +398,6 @@ fn opposite_corner(shape: &Shape, corner: BoxHandle) -> Option<PointF> {
         .map(|(_, at)| at)
 }
 
-/// The text box a text-tool press at `at` opens, with `hit` the topmost shape under it: a text
-/// or bubble there reopens, and anywhere else a new text box opens.
-fn text_origin(hit: Option<&ShapeEntry>, at: PointF, look: Look) -> TextOrigin {
-    hit.and_then(existing_text).unwrap_or(TextOrigin::New {
-        at,
-        size: look.text_size(),
-        style: look.style_for(Tool::Text),
-        frame: TextFrame::Plain,
-        box_size: None,
-        alignment: look.alignment(),
-    })
-}
-
 /// The text box a double-click at `at` opens, with any tool: the topmost shape within `tolerance`
 /// of it, if that is a text or bubble.
 #[must_use]
@@ -424,21 +406,38 @@ pub fn text_reopened_at(document: &Document, at: PointF, tolerance: f32) -> Opti
     document.shape(id).and_then(existing_text)
 }
 
-/// The new bubble a bubble-tool drag through `path` opens, drawn in `look`.
-fn new_bubble(path: &[PointF], look: &Look) -> Option<TextOrigin> {
+/// The new text box or bubble a text- or bubble-tool drag through `path` opens, drawn in
+/// `look`: wrapping in the dragged box, or growing with its text after a click or a drag
+/// narrower than one em. `None` for any other tool.
+fn new_text_box(tool: Tool, path: &[PointF], look: &Look) -> Option<TextOrigin> {
     let (&from, &to) = (path.first()?, path.last()?);
     let size = look.text_size();
-    let (at, box_size) = match Bubble::text_box_in(box_between(from, to), size) {
+    let (at, box_size) = match BoxSize::dragged_over(box_between(from, to), size) {
         Some((at, dragged)) => (at, Some(dragged)),
         None => (from, None),
+    };
+    let frame = match tool {
+        Tool::Text => TextFrame::Plain,
+        Tool::Bubble => TextFrame::Bubble {
+            tail: Bubble::first_tail(at, size),
+        },
+        Tool::Select
+        | Tool::Arrow
+        | Tool::Line
+        | Tool::Rectangle
+        | Tool::Ellipse
+        | Tool::Pen
+        | Tool::Highlighter
+        | Tool::Redact
+        | Tool::Crop
+        | Tool::Spotlight
+        | Tool::Step => return None,
     };
     Some(TextOrigin::New {
         at,
         size,
-        style: look.style_for(Tool::Bubble),
-        frame: TextFrame::Bubble {
-            tail: Bubble::first_tail(at, size),
-        },
+        style: look.style_for(tool),
+        frame,
         box_size,
         alignment: look.alignment(),
     })
@@ -769,18 +768,75 @@ mod tests {
                 frame: TextFrame::Plain,
             })
         );
-        let new_box = |at| {
-            Some(Start::Type(TextOrigin::New {
-                at,
-                size: DEFAULT_TEXT_SIZE,
-                style: Look::default_for(Tool::Text).style(),
-                frame: TextFrame::Plain,
-                box_size: None,
-                alignment: Alignment::default(),
-            }))
+        for at in [point(30.0, 20.0), point(190.0, 10.0)] {
+            let Some(Start::Drag(clicked)) = press(at).start else {
+                panic!("a press on bare image with the text tool starts dragging out a box");
+            };
+            assert_eq!(
+                clicked.typed_on_release(Tool::Text),
+                Some(TextOrigin::New {
+                    at,
+                    size: DEFAULT_TEXT_SIZE,
+                    style: Look::default_for(Tool::Text).style(),
+                    frame: TextFrame::Plain,
+                    box_size: None,
+                    alignment: Alignment::default(),
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn a_text_drag_opens_a_box_its_text_wraps_in_and_its_handles_resize_it() {
+        let (document, _, _) = document();
+        let look = Look::default_for(Tool::Text);
+        let mut drag = drag(Drag::press(
+            &document,
+            Tool::Text,
+            look,
+            None,
+            point(40.0, 120.0),
+            4.0,
+        ))
+        .expect("a press on bare image with the text tool starts a drag");
+        drag.extend(point(184.0, 160.0));
+        let Some(Command::Add {
+            shape: Shape::Text(shown),
+            ..
+        }) = drag.preview(false, |_| 0.0).unwrap()
+        else {
+            panic!("a text drag shows the empty box");
         };
-        assert_eq!(press(point(30.0, 20.0)).start, new_box(point(30.0, 20.0)));
-        assert_eq!(press(point(190.0, 10.0)).start, new_box(point(190.0, 10.0)));
+        assert_eq!(shown.padded_extent().width, 144.0);
+        let Some(origin) = drag.typed_on_release(Tool::Text) else {
+            panic!("releasing a text drag opens a text box");
+        };
+        let half_an_em_a_letter = |line: &str| line.chars().fold(0.0, |width, _| width + 0.5);
+        let typed = origin
+            .block("one two three four".into(), half_an_em_a_letter)
+            .unwrap();
+        assert_eq!(typed.wrap_width(), Some(5.0));
+        assert_eq!(typed.line_ranges().count(), 2, "ten letters fit on a line");
+
+        let text = Shape::Text(typed);
+        let right = handles(&text)
+            .into_iter()
+            .find(|(handle, _)| *handle == Handle::Box(BoxHandle::Right))
+            .expect("a text box has a handle on its right side");
+        let Shape::Text(widened) = resized(
+            &text,
+            Handle::Box(BoxHandle::Right),
+            point(right.1.x + 120.0, right.1.y),
+            half_an_em_a_letter,
+        ) else {
+            panic!("a resized text stays a text");
+        };
+        assert_eq!(widened.wrap_width(), Some(10.0));
+        assert_eq!(
+            widened.line_ranges().count(),
+            1,
+            "the wider box holds one line"
+        );
     }
 
     #[test]

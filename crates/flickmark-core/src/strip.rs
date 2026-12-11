@@ -19,10 +19,8 @@ pub enum Setting {
     TextSize,
     /// On or off, shown as one check box, not a choice of values.
     Shadow,
-    /// Across and down a bubble's box, picked from a grid the strip opens.
+    /// Across and down a text's or bubble's box, picked from a grid the strip opens.
     Alignment,
-    /// Across a text's lines only: a text box is as high as its lines.
-    HorizontalAlignment,
     /// On or off, shown as one check box beside Shadow.
     Border,
     BorderColor,
@@ -72,7 +70,7 @@ impl Setting {
             Tool::Text => &[
                 Self::Color,
                 Self::TextSize,
-                Self::HorizontalAlignment,
+                Self::Alignment,
                 Self::Background,
                 Self::BackgroundColor,
                 Self::Opacity,
@@ -148,7 +146,6 @@ impl Setting {
             | Self::TextSize
             | Self::Shadow
             | Self::Alignment
-            | Self::HorizontalAlignment
             | Self::Border
             | Self::Background
             | Self::Dim => true,
@@ -166,7 +163,7 @@ impl Setting {
             Self::RedactStrength | Self::HighlightStrength => "Strength",
             Self::TextSize => "Text size",
             Self::Shadow => "Shadow",
-            Self::Alignment | Self::HorizontalAlignment => "Alignment",
+            Self::Alignment => "Alignment",
             Self::Border => "Border",
             Self::BorderColor => "Border colour",
             Self::BorderWidth => "Border width",
@@ -202,7 +199,6 @@ impl Setting {
             | Self::HighlightStrength
             | Self::Shadow
             | Self::Alignment
-            | Self::HorizontalAlignment
             | Self::Border
             | Self::BorderColor
             | Self::BorderWidth
@@ -238,7 +234,6 @@ impl Setting {
             | Self::TextSize
             | Self::Shadow
             | Self::Alignment
-            | Self::HorizontalAlignment
             | Self::Border
             | Self::BorderWidth
             | Self::Background
@@ -261,7 +256,6 @@ impl Setting {
             Self::TextSize => &TEXT_SIZE_CHOICES,
             Self::Shadow => &SHADOW_CHOICES,
             Self::Alignment => &ALIGNMENT_CHOICES,
-            Self::HorizontalAlignment => &HORIZONTAL_ALIGNMENT_CHOICES,
             Self::Border => &BORDER_CHOICES,
             Self::BorderColor => &BORDER_COLOR_CHOICES,
             Self::BorderWidth => &BORDER_WIDTH_CHOICES,
@@ -561,12 +555,6 @@ const ALIGNMENT_CHOICES: [(Property, &str); 9] = [
         "Bottom centre",
     ),
     (aligned(Horizontal::Right, Vertical::Bottom), "Bottom right"),
-];
-
-const HORIZONTAL_ALIGNMENT_CHOICES: [(Property, &str); 3] = [
-    (aligned(Horizontal::Left, Vertical::Top), "Left"),
-    (aligned(Horizontal::Centre, Vertical::Top), "Centre"),
-    (aligned(Horizontal::Right, Vertical::Top), "Right"),
 ];
 
 /// How many of the strip's groups, `widths` in order, are shown in `room`, `gap` apart; the

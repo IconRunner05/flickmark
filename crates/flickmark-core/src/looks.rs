@@ -373,8 +373,11 @@ mod tests {
         let image = RgbaImage::new(8, 8, vec![0; 8 * 8 * 4]).unwrap();
         let document = Document::new(Arc::new(image));
         let at = PointF { x: 2.0, y: 2.0 };
-        let typed = Drag::press(&document, Tool::Text, looks.look(Tool::Text), None, at, 4.0);
-        let Some(Start::Type(TextOrigin::New { size, style, .. })) = typed.start else {
+        let pressed = Drag::press(&document, Tool::Text, looks.look(Tool::Text), None, at, 4.0);
+        let Some(Start::Drag(clicked)) = pressed.start else {
+            panic!("a press starts a new text box");
+        };
+        let Some(TextOrigin::New { size, style, .. }) = clicked.typed_on_release(Tool::Text) else {
             panic!("a new text box");
         };
         assert_eq!((size, style.color), (36.0, BLUE));
@@ -555,10 +558,9 @@ mod tests {
     }
 
     #[test]
-    fn text_aligns_across_a_bubble_also_down_and_a_pick_restyles_the_selection_in_one_step() {
-        assert_eq!(Setting::HorizontalAlignment.choices().len(), 3);
+    fn a_text_or_bubble_aligns_across_and_down_and_a_pick_restyles_the_selection_in_one_step() {
         assert_eq!(Setting::Alignment.choices().len(), 9);
-        assert!(Setting::for_tool(Tool::Text).contains(&Setting::HorizontalAlignment));
+        assert!(Setting::for_tool(Tool::Text).contains(&Setting::Alignment));
         assert!(Setting::for_tool(Tool::Bubble).contains(&Setting::Alignment));
         let centred = Alignment {
             horizontal: Horizontal::Centre,

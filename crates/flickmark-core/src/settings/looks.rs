@@ -113,7 +113,7 @@ fn key(setting: Setting) -> &'static str {
         Setting::RedactStrength | Setting::HighlightStrength => "strength",
         Setting::TextSize => "text_size",
         Setting::Shadow => "shadow",
-        Setting::Alignment | Setting::HorizontalAlignment => "alignment",
+        Setting::Alignment => "alignment",
         Setting::Border => "border",
         Setting::BorderColor => "border_color",
         Setting::BorderWidth => "border_width",
@@ -159,7 +159,6 @@ fn value(setting: Setting, look: &Look) -> Value {
             )
             .into()
         }
-        Setting::HorizontalAlignment => horizontal_name(look.alignment().horizontal).into(),
         Setting::Border => look.border().into(),
         Setting::BorderColor => look.border_color().hex().into(),
         Setting::BorderWidth => i64::from(look.border_width().pixels()).into(),
@@ -226,10 +225,6 @@ fn property(setting: Setting, value: &Value, look: &Look) -> Option<Property> {
                 vertical: vertical_named(vertical)?,
             }))
         }
-        Setting::HorizontalAlignment => offered(Property::Alignment(Alignment {
-            horizontal: horizontal_named(value.as_str()?)?,
-            vertical: Vertical::Top,
-        })),
         Setting::Border => Some(Property::Border(value.as_bool()?)),
         Setting::BorderColor => Some(Property::BorderColor(Color::from_hex(value.as_str()?)?)),
         Setting::BorderWidth => offered(Property::BorderWidth(match value.as_integer()? {
@@ -358,7 +353,6 @@ pub(super) mod tests {
                     | Setting::HighlightStrength
                     | Setting::Shadow
                     | Setting::Alignment
-                    | Setting::HorizontalAlignment
                     | Setting::Border
                     | Setting::BorderColor
                     | Setting::BorderWidth
@@ -408,7 +402,7 @@ pub(super) mod tests {
         }
         .to_toml();
         assert!(
-            written.contains("[looks.text]\nalignment = \"center\"")
+            written.contains("[looks.text]\nalignment = \"center-center\"")
                 && written.contains("[looks.bubble]\nalignment = \"center-center\"")
                 && !written.contains("centre"),
             "{written}"

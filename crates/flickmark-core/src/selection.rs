@@ -54,9 +54,13 @@ pub fn handles(shape: &Shape) -> Vec<(Handle, PointF)> {
                 .map(|(handle, at)| (Handle::Box(handle), at))
                 .collect()
         }),
-        // Text and steps resize by their font size, on the property strip.
-        Shape::Text(_) | Shape::Step(_) => Vec::new(),
-        // The box's sides and corners set its width and height.
+        // Steps resize by their font size, on the property strip.
+        Shape::Step(_) => Vec::new(),
+        // A text box's sides and corners set its width and height.
+        Shape::Text(block) => box_handles(block.padded_extent())
+            .into_iter()
+            .map(|(handle, at)| (Handle::Box(handle), at))
+            .collect(),
         Shape::Bubble(bubble) => box_handles(bubble.outline())
             .into_iter()
             .map(|(handle, at)| (Handle::Box(handle), at))
@@ -186,7 +190,7 @@ pub fn moved(shape: &Shape, offset: PointF) -> Shape {
 
 /// `shape` with `handle` dragged to `to`. A box dragged past its opposite side flips rather
 /// than turning inside out. A handle the shape does not have leaves it unchanged. `measure`
-/// gives a line's width in ems, for a bubble whose text wraps in its box.
+/// gives a line's width in ems, for a text or bubble whose text wraps in its box.
 #[must_use]
 pub fn resized(shape: &Shape, handle: Handle, to: PointF, measure: impl Fn(&str) -> f32) -> Shape {
     let new_bounds = |handle| bounds(shape).map(|rect| resized_box(rect, handle, to));
@@ -197,7 +201,10 @@ pub fn resized(shape: &Shape, handle: Handle, to: PointF, measure: impl Fn(&str)
         (Shape::Line { from, .. }, Handle::End) => Shape::Line { from: *from, to },
         (Shape::Bubble(bubble), Handle::End) => Shape::Bubble(bubble.with_tail(to)),
         (Shape::Bubble(bubble), Handle::Box(handle)) => {
-            Shape::Bubble(bubble.resized(handle, to, measure))
+            Shape::Bubble(bubble.with_block(bubble.block().resized(handle, to, measure)))
+        }
+        (Shape::Text(block), Handle::Box(handle)) => {
+            Shape::Text(block.resized(handle, to, measure))
         }
         (Shape::Rect { fill, .. }, Handle::Box(handle)) => match new_bounds(handle) {
             Some(rect) => Shape::Rect { rect, fill: *fill },
@@ -241,10 +248,11 @@ pub fn resized(shape: &Shape, handle: Handle, to: PointF, measure: impl Fn(&str)
             | Shape::Pen(_)
             | Shape::Highlight { .. }
             | Shape::Redact { .. }
-            | Shape::Spotlight(_),
+            | Shape::Spotlight(_)
+            | Shape::Text(_),
             Handle::Start | Handle::End,
         )
-        | (Shape::Text(_) | Shape::Step(_), Handle::Box(_) | Handle::Start | Handle::End)
+        | (Shape::Step(_), Handle::Box(_) | Handle::Start | Handle::End)
         | (Shape::Bubble(_), Handle::Start) => shape.clone(),
     }
 }

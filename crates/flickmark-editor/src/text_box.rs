@@ -18,6 +18,20 @@ const CARET_WIDTH: f32 = 1.5;
 /// Screen pixels between the text and the dashed outline around it.
 const OUTLINE_MARGIN: f32 = 4.0;
 
+/// Draws the dashed outline round `block`'s box, which shows where a text box is, typed in or
+/// being dragged out, before its text does.
+pub(crate) fn paint_outline(block: &TextBlock, fit: &Fit, accent: Rgba, window: &mut Window) {
+    let outline = fit.bounds(block.extent()).dilate(px(OUTLINE_MARGIN));
+    window.paint_quad(quad(
+        outline,
+        px(2.0),
+        transparent_black(),
+        px(1.0),
+        accent,
+        BorderStyle::Dashed,
+    ));
+}
+
 /// The text box being typed into: the shape it will become, and its text, caret and
 /// composition.
 #[derive(Clone)]
@@ -205,17 +219,7 @@ impl TextBox {
     /// Draws the dashed outline, the selection, the composition's underline and the caret over
     /// the box's text, which the canvas draws as [`TextBox::preview`].
     pub(crate) fn paint(&self, fit: &Fit, accent: Rgba, window: &mut Window) {
-        let outline = fit
-            .bounds(self.block(window).extent())
-            .dilate(px(OUTLINE_MARGIN));
-        window.paint_quad(quad(
-            outline,
-            px(2.0),
-            transparent_black(),
-            px(1.0),
-            accent,
-            BorderStyle::Dashed,
-        ));
+        paint_outline(&self.block(window), fit, accent, window);
         let lines = self.screen_lines(fit, window);
         let ranges = self.line_ranges(window);
         let selection = self.edit.selection();

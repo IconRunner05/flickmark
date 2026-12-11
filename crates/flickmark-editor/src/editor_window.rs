@@ -11,19 +11,19 @@ use std::time::Instant;
 use flickmark_core::{
     Color, ColorValue, Command, CommandError, CopiedShape, Cropping, Delivered, DeliveryError,
     Document, Drag, History, KeyAction, Looks, Monitor, Output, Property, PropertyError, RectF,
-    Restack, RgbaImage, ShapeId, TextBlockError, TextEditError, TextMasks, TextOrigin, Tool,
+    Restack, RgbaImage, Shape, ShapeId, TextBlockError, TextEditError, TextMasks, TextOrigin, Tool,
     delivery_notice, save_as_notice,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext, Axis, Bounds, Context, FocusHandle, Global, InteractiveElement,
-    IntoElement, KeyUpEvent, ParentElement, Pixels, Point, Render, RenderImage, Role, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowHandle, WindowOptions, div, px, size,
+    IntoElement, KeyUpEvent, ParentElement, Pixels, Point, Render, RenderImage, Rgba, Role,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TitlebarOptions,
+    WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, px, size,
 };
 
 use self::card::image_card;
-use crate::canvas::{OnPointer, Overlay, Previews, document_canvas, render_image};
+use crate::canvas::{OnPointer, Overlay, PaintOver, Previews, document_canvas, render_image};
 use crate::caption::{CaptionRow, min_width};
 use crate::frost::Frost;
 use crate::menu::MenuRow;
@@ -32,7 +32,7 @@ use crate::settings_window::settings_opener;
 use crate::shape_menu::ShapeMenu;
 use crate::strip::{StripGroup, crop_strip, property_strip};
 use crate::text::{line_width, register_inter};
-use crate::text_box::TextBox;
+use crate::text_box::{TextBox, paint_outline};
 use crate::theme::{CORNER, Theme, WindowSurface, window_surface};
 use crate::tools::{
     Replay, ToolbarMenu, ToolbarMenus, actions, group_rows, more_rows, show_tool, shown_tools,
@@ -594,6 +594,32 @@ fn update_while_open(
     let _ = view.update(cx, change);
 }
 
+/// The dashed outline of the text box a text-tool `drag` is dragging out, shown by `preview`,
+/// which has no fill to show it by; `None` for any other drag.
+fn dragged_out_box(
+    drag: Option<&Drag>,
+    preview: Option<&Command>,
+    accent: Rgba,
+) -> Option<PaintOver> {
+    let Some(Drag::Draw {
+        tool: Tool::Text, ..
+    }) = drag
+    else {
+        return None;
+    };
+    let Some(Command::Add {
+        shape: Shape::Text(block),
+        ..
+    }) = preview
+    else {
+        return None;
+    };
+    let block = block.clone();
+    Some(Box::new(move |fit, window, _| {
+        paint_outline(&block, fit, accent, window);
+    }))
+}
+
 impl EditorView {
     /// What the canvas draws over the document this frame.
     fn overlay(&self, input: WeakEntity<Self>, theme: Theme, window: &Window) -> Overlay {
@@ -623,6 +649,7 @@ impl EditorView {
                 )),
             },
             None => Overlay {
+                over: dragged_out_box(self.drag.as_ref(), preview.as_ref(), theme.accent),
                 preview,
                 shown,
                 moved_by: self
@@ -631,7 +658,6 @@ impl EditorView {
                     .and_then(|drag| drag.translation(self.shift)),
                 selected: self.selected,
                 crop_handles: self.tool == Tool::Crop,
-                over: None,
             },
         }
     }

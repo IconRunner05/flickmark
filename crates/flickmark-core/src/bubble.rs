@@ -1,6 +1,5 @@
 use crate::document::{PointF, RectF};
-use crate::selection::BoxHandle;
-use crate::text::{BOX_PADDING, BoxSize, LINE_HEIGHT, TextBlock};
+use crate::text::{BOX_PADDING, LINE_HEIGHT, TextBlock};
 
 /// A speech bubble: text in a rounded box filled with the style colour, with a tail
 /// from the box to `tail`. The box is not stored: it is the text's extent, padded.
@@ -15,26 +14,6 @@ impl Bubble {
     #[must_use]
     pub fn new(block: TextBlock, tail: PointF) -> Self {
         Self { block, tail }
-    }
-
-    /// Where the text of a new bubble whose box is dragged out over `area` starts, and the box's
-    /// size inside its padding, for text of `size` pixels per em; `None` if `area` is narrower
-    /// than one em of text, as for a resize. A box lower than a line is a line
-    /// high.
-    #[must_use]
-    pub(crate) fn text_box_in(area: RectF, size: f32) -> Option<(PointF, BoxSize)> {
-        let padding = BOX_PADDING * size;
-        let width = (area.width - 2.0 * padding) / size;
-        (width >= 1.0).then_some((
-            PointF {
-                x: area.x + padding,
-                y: area.y + padding,
-            },
-            BoxSize {
-                width,
-                height: ((area.height - 2.0 * padding) / size).max(LINE_HEIGHT),
-            },
-        ))
     }
 
     /// Where a new bubble's tail points when its text starts at `at` in `size` pixels per em:
@@ -142,58 +121,6 @@ impl Bubble {
         } else {
             triangle
         })
-    }
-
-    /// This bubble with the box's `handle` dragged to `to`: the box takes the new width, at
-    /// least one em of text, and the text wraps inside it; then the new height, never
-    /// lower than the wrapped text. The text size and the tail stay. `measure` gives a
-    /// line's width in ems.
-    pub(crate) fn resized(
-        &self,
-        handle: BoxHandle,
-        to: PointF,
-        measure: impl Fn(&str) -> f32,
-    ) -> Self {
-        let size = self.block.size();
-        let padding = BOX_PADDING * size;
-        let outline = self.outline();
-        let (left, right) = (outline.x, outline.x + outline.width);
-        let (top, bottom) = (outline.y, outline.y + outline.height);
-        let narrowest = size + 2.0 * padding;
-        let (left, right) = match handle {
-            BoxHandle::TopLeft | BoxHandle::BottomLeft | BoxHandle::Left => {
-                (to.x.min(right - narrowest), right)
-            }
-            BoxHandle::TopRight | BoxHandle::BottomRight | BoxHandle::Right => {
-                (left, to.x.max(left + narrowest))
-            }
-            BoxHandle::Top | BoxHandle::Bottom => (left, right),
-        };
-        let width = (right - left - 2.0 * padding) / size;
-        let lowest = self
-            .block
-            .in_box(left + padding, width, None, &measure)
-            .extent()
-            .height
-            + 2.0 * padding;
-        let (top, bottom) = match handle {
-            BoxHandle::TopLeft | BoxHandle::TopRight | BoxHandle::Top => {
-                (to.y.min(bottom - lowest), bottom)
-            }
-            BoxHandle::BottomLeft | BoxHandle::BottomRight | BoxHandle::Bottom => {
-                (top, to.y.max(top + lowest))
-            }
-            BoxHandle::Left | BoxHandle::Right => {
-                let height = self.block.box_height();
-                return self.with_block(self.block.in_box(left + padding, width, height, measure));
-            }
-        };
-        let height = Some((bottom - top - 2.0 * padding) / size);
-        let lowered = self.block.moved_to(PointF {
-            x: left + padding,
-            y: top + padding,
-        });
-        self.with_block(lowered.in_box(left + padding, width, height, measure))
     }
 
     pub(crate) fn with_block(&self, block: TextBlock) -> Self {

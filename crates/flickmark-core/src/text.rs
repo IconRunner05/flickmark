@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use crate::selection::BoxHandle;
 use crate::{Color, PointF, RectF, ShapeId};
 
 /// A line's height as a multiple of the font size.
@@ -103,6 +104,28 @@ impl Vertical {
 pub struct BoxSize {
     pub width: f32,
     pub height: f32,
+}
+
+impl BoxSize {
+    /// Where the text of a new text box or bubble whose box is dragged out over `area` starts,
+    /// and the box's size inside its padding, for text of `size` pixels per em; `None` if
+    /// `area` is narrower than one em of text, as for a click. A box lower than a line is a
+    /// line high.
+    #[must_use]
+    pub(crate) fn dragged_over(area: RectF, size: f32) -> Option<(PointF, Self)> {
+        let padding = BOX_PADDING * size;
+        let width = (area.width - 2.0 * padding) / size;
+        (width >= 1.0).then_some((
+            PointF {
+                x: area.x + padding,
+                y: area.y + padding,
+            },
+            Self {
+                width,
+                height: ((area.height - 2.0 * padding) / size).max(LINE_HEIGHT),
+            },
+        ))
+    }
 }
 
 /// Why [`TextBlock::new`] or [`TextBlock::with_text`] refused its size or width.
@@ -315,6 +338,55 @@ impl TextBlock {
             width: text.width + 2.0 * padding,
             height: text.height + 2.0 * padding,
         }
+    }
+
+    /// This block with its [`Self::padded_extent`]'s `handle` dragged to `to`: the box takes
+    /// the new width, at least one em of text, and the text wraps inside it; then the new
+    /// height, never lower than the wrapped text. The text size stays. `measure` gives a
+    /// line's width in ems.
+    pub(crate) fn resized(
+        &self,
+        handle: BoxHandle,
+        to: PointF,
+        measure: impl Fn(&str) -> f32,
+    ) -> Self {
+        let padding = BOX_PADDING * self.size;
+        let outline = self.padded_extent();
+        let (left, right) = (outline.x, outline.x + outline.width);
+        let (top, bottom) = (outline.y, outline.y + outline.height);
+        let narrowest = self.size + 2.0 * padding;
+        let (left, right) = match handle {
+            BoxHandle::TopLeft | BoxHandle::BottomLeft | BoxHandle::Left => {
+                (to.x.min(right - narrowest), right)
+            }
+            BoxHandle::TopRight | BoxHandle::BottomRight | BoxHandle::Right => {
+                (left, to.x.max(left + narrowest))
+            }
+            BoxHandle::Top | BoxHandle::Bottom => (left, right),
+        };
+        let width = (right - left - 2.0 * padding) / self.size;
+        let lowest = self
+            .in_box(left + padding, width, None, &measure)
+            .extent()
+            .height
+            + 2.0 * padding;
+        let (top, bottom) = match handle {
+            BoxHandle::TopLeft | BoxHandle::TopRight | BoxHandle::Top => {
+                (to.y.min(bottom - lowest), bottom)
+            }
+            BoxHandle::BottomLeft | BoxHandle::BottomRight | BoxHandle::Bottom => {
+                (top, to.y.max(top + lowest))
+            }
+            BoxHandle::Left | BoxHandle::Right => {
+                return self.in_box(left + padding, width, self.box_height(), measure);
+            }
+        };
+        let height = Some((bottom - top - 2.0 * padding) / self.size);
+        let lowered = self.moved_to(PointF {
+            x: left + padding,
+            y: top + padding,
+        });
+        lowered.in_box(left + padding, width, height, measure)
     }
 
     /// The width of the box in ems: the set width, or the widest line's.
