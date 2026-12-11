@@ -35,17 +35,18 @@ impl EditorView {
         viewport.placement.covers(viewport.room, viewport.area)
     }
 
-    /// The zoom panel and scrollbars over the image card, none while the image is fitted.
+    /// The zoom panel and scrollbars over the image card, none while the image is fitted at
+    /// actual size.
     pub(super) fn zoom_controls(
         &self,
         window: &Window,
         theme: Theme,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        if self.placement.is_none() {
+        let viewport = self.viewport(window);
+        if !viewport.shows_zoom_controls() {
             return Vec::new();
         }
-        let viewport = self.viewport(window);
         let view = cx.entity().downgrade();
         let on_input: OnPanelInput = Rc::new(move |input, window, cx| {
             update_while_open(&view, cx, |view, cx| {

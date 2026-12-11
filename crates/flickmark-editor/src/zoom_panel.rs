@@ -94,6 +94,13 @@ impl Viewport {
         fitted.scale.to_bits() == (1.0 / self.scale_factor).to_bits()
     }
 
+    /// Whether the zoom panel and scrollbars show: unless the view is fitted and fitting shows
+    /// the area at actual size, so a capture shrunk to fit the window says it is not at 100%.
+    pub(crate) fn shows_zoom_controls(&self) -> bool {
+        let fitted = Placement::fitted(self.room, self.area, self.scale_factor);
+        self.placement != fitted || !self.fit_is_actual_size()
+    }
+
     /// The zoom as the panel shows it: 100 is one image pixel on each device pixel.
     fn percent(&self) -> f32 {
         (self.placement.scale * self.scale_factor * 100.0).round()
@@ -465,6 +472,32 @@ mod tests {
         assert!(viewport(1100.0, 800.0, 1.5).fit_is_actual_size());
         assert!(!viewport(1300.0, 900.0, 1.5).fit_is_actual_size());
         assert!(!viewport(4000.0, 3000.0, 1.0).fit_is_actual_size());
+    }
+
+    #[test]
+    fn zoom_controls_hide_only_while_the_view_is_fitted_at_actual_size() {
+        let fitted = |width, height| {
+            let area = RectF {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            };
+            Viewport {
+                area,
+                placement: Placement::fitted(ROOM, area, 1.0),
+                room: ROOM,
+                scale_factor: 1.0,
+            }
+        };
+        assert!(!fitted(320.0, 240.0).shows_zoom_controls());
+        assert!(fitted(4000.0, 3000.0).shows_zoom_controls());
+        let small = fitted(320.0, 240.0);
+        let zoomed = Viewport {
+            placement: small.placement.zoomed(2.0, point(px(0.0), px(0.0))),
+            ..small
+        };
+        assert!(zoomed.shows_zoom_controls());
     }
 
     fn zoomed_in() -> Viewport {
