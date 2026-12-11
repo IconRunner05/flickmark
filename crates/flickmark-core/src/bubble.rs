@@ -217,7 +217,7 @@ mod tests {
             .into_iter()
             .filter_map(|(handle, _)| match handle {
                 Handle::Box(side) => Some(side),
-                Handle::Start | Handle::End => None,
+                Handle::Start | Handle::Bend(_) | Handle::End => None,
             })
             .collect();
         assert_eq!(

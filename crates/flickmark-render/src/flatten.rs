@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use flickmark_core::{
     Color, Document, Fill, GlyphMask, HighlightStrength, PointF, RectF, RgbaImage, Shape,
-    ShapeEntry, ShapeId, TextMasks, arrow_head, dimmed_areas, text_on,
+    ShapeEntry, ShapeId, TextMasks, arrow_head, dimmed_areas, line_points, text_on,
 };
 use tiny_skia::{
     BlendMode, ColorU8, FillRule, IntRect, IntSize, LineCap, LineJoin, Paint, Path, PathBuilder,
@@ -253,10 +253,21 @@ pub(crate) fn draw(
         }
     };
     match &entry.shape {
-        Shape::Line { from, to } => stroke_path(polyline(&[*from, *to])),
-        Shape::Arrow { from, to } => {
-            stroke_path(polyline(&[*from, *to]));
-            stroke_path(polyline(&arrow_head(*from, *to, entry.style.stroke_width)));
+        Shape::Line { from, bends, to } => {
+            stroke_path(polyline(
+                &line_points(*from, bends, *to).collect::<Vec<_>>(),
+            ));
+        }
+        Shape::Arrow { from, bends, to } => {
+            stroke_path(polyline(
+                &line_points(*from, bends, *to).collect::<Vec<_>>(),
+            ));
+            stroke_path(polyline(&arrow_head(
+                *from,
+                bends,
+                *to,
+                entry.style.stroke_width,
+            )));
         }
         Shape::Pen(points) => stroke_path(polyline(points)),
         Shape::Rect {
@@ -588,6 +599,37 @@ mod tests {
             .image()
             .clone();
         assert_eq!(pixel(&flat, 1, 1), [200, 100, 0, 255]);
+    }
+
+    #[test]
+    fn a_bent_line_is_drawn_through_its_bend_and_not_across_the_corner() {
+        let black = [0, 0, 0, 255];
+        let mut history = history(uniform(black));
+        history
+            .apply(Command::Add {
+                shape: Shape::Line {
+                    from: PointF { x: 0.5, y: 0.5 },
+                    bends: vec![PointF { x: 3.5, y: 0.5 }],
+                    to: PointF { x: 3.5, y: 2.5 },
+                },
+                style: Style::new(
+                    Color {
+                        r: 255,
+                        g: 255,
+                        b: 255,
+                        a: 255,
+                    },
+                    1.0,
+                ),
+            })
+            .unwrap();
+
+        let flat = flatten(history.document(), &TextMasks::default())
+            .unwrap()
+            .image()
+            .clone();
+        assert_ne!(pixel(&flat, 3, 1), black, "the second segment");
+        assert_eq!(pixel(&flat, 2, 1), black, "the corner the bend goes round");
     }
 
     #[test]

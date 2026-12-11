@@ -110,8 +110,20 @@ impl Tool {
         };
         match self {
             Self::Select | Self::Text | Self::Bubble => None,
-            Self::Arrow => (from != to).then(|| add(Shape::Arrow { from, to })),
-            Self::Line => (from != to).then(|| add(Shape::Line { from, to })),
+            Self::Arrow => (from != to).then(|| {
+                add(Shape::Arrow {
+                    from,
+                    bends: Vec::new(),
+                    to,
+                })
+            }),
+            Self::Line => (from != to).then(|| {
+                add(Shape::Line {
+                    from,
+                    bends: Vec::new(),
+                    to,
+                })
+            }),
             Self::Pen => {
                 let stroke = smoothed_pen(path);
                 (stroke.len() > 1).then(|| add(Shape::Pen(stroke)))
@@ -306,6 +318,7 @@ mod tests {
             added(Tool::Arrow, &path, true),
             Shape::Arrow {
                 from: point(0.0, 0.0),
+                bends: Vec::new(),
                 to: point(100.0, 0.0)
             }
         );

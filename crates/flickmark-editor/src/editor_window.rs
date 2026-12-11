@@ -10,9 +10,9 @@ use std::time::Instant;
 
 use flickmark_core::{
     Color, ColorValue, Command, CommandError, CopiedShape, Cropping, Delivered, DeliveryError,
-    Document, Drag, History, KeyAction, Looks, Monitor, Output, Property, PropertyError, RectF,
-    Restack, RgbaImage, Shape, ShapeId, TextBlockError, TextEditError, TextMasks, TextOrigin, Tool,
-    delivery_notice, save_as_notice,
+    Document, Drag, History, KeyAction, LineDraft, Looks, Monitor, Output, PointF, Property,
+    PropertyError, RectF, Restack, RgbaImage, Shape, ShapeId, TextBlockError, TextEditError,
+    TextMasks, TextOrigin, Tool, delivery_notice, save_as_notice,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -141,6 +141,8 @@ struct EditorView {
     copied: Option<CopiedShape>,
     drag: Option<Drag>,
     text_box: Option<TextBox>,
+    /// A line or arrow drawn a click at a time, with where the pointer is over the image.
+    line_draft: Option<(LineDraft, PointF)>,
     /// The tool groups' and "..." buttons, and their open menu.
     toolbar_menus: ToolbarMenus,
     /// The right-click menu while it is open.
@@ -212,6 +214,7 @@ impl EditorView {
             copied: None,
             drag: None,
             text_box: None,
+            line_draft: None,
             menu: None,
             looks,
             toolbar_menus: ToolbarMenus::new(cx),
@@ -292,6 +295,23 @@ impl EditorView {
         match TextBox::open(origin) {
             Ok(text_box) => self.text_box = Some(text_box),
             Err(error) => self.notice = Some(text_refusal(&error).into()),
+        }
+    }
+
+    /// The open text box's text and the line being drawn a click at a time each become a shape,
+    /// so a toolbar button acts on the document the user sees.
+    fn finish_open_edits(&mut self, window: &Window) {
+        self.close_text_box(window);
+        self.finish_line();
+    }
+
+    /// The line being drawn a click at a time becomes a shape in one undo step, if it has
+    /// more than its start.
+    fn finish_line(&mut self) {
+        if let Some((draft, _)) = self.line_draft.take()
+            && let Some(command) = draft.finished()
+        {
+            self.apply(command);
         }
     }
 
@@ -485,7 +505,7 @@ impl EditorView {
         let picker = view.clone();
         let on_pick = move |tool, window: &mut Window, cx: &mut App| {
             update_while_open(&picker, cx, |view, cx| {
-                view.close_text_box(window);
+                view.finish_open_edits(window);
                 view.pick_tool(tool, window, cx);
                 cx.notify();
             });
@@ -498,7 +518,7 @@ impl EditorView {
                     cx.notify();
                     return;
                 };
-                view.close_text_box(window);
+                view.finish_open_edits(window);
                 let rows = match menu {
                     ToolbarMenu::Tools(group) => group_rows(group, view.tool),
                     ToolbarMenu::More => view.more_menu_rows(window, cx),
@@ -511,7 +531,7 @@ impl EditorView {
         let on_action = move |action: KeyAction, window: &mut Window, cx: &mut App| {
             update_while_open(&actor, cx, |view, cx| {
                 view.toolbar_menus.close(window, cx);
-                view.close_text_box(window);
+                view.finish_open_edits(window);
                 view.act(action, window, cx);
                 cx.notify();
             });
@@ -623,9 +643,10 @@ fn dragged_out_box(
 impl EditorView {
     /// What the canvas draws over the document this frame.
     fn overlay(&self, input: WeakEntity<Self>, theme: Theme, window: &Window) -> Overlay {
-        let preview = match &self.text_box {
-            Some(text_box) => Some(text_box.preview(window)),
-            None => self.drag.as_ref().and_then(|drag| {
+        let preview = match (&self.text_box, &self.line_draft) {
+            (Some(text_box), _) => Some(text_box.preview(window)),
+            (None, Some((draft, pointer))) => draft.preview(*pointer, self.shift),
+            (None, None) => self.drag.as_ref().and_then(|drag| {
                 drag.preview(self.shift, |line| line_width(line, window))
                     .expect("a look's text size is a text block's")
             }),

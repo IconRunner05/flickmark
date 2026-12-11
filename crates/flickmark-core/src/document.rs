@@ -216,12 +216,17 @@ pub struct ShapeEntry {
 /// What a shape draws, in image pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
+    /// Straight segments from `from` through each of `bends` in order to `to`, with its head
+    /// at `to`.
     Arrow {
         from: PointF,
+        bends: Vec<PointF>,
         to: PointF,
     },
+    /// Straight segments from `from` through each of `bends` in order to `to`.
     Line {
         from: PointF,
+        bends: Vec<PointF>,
         to: PointF,
     },
     Rect {
@@ -584,10 +589,23 @@ pub struct PointF {
     pub y: f32,
 }
 
-/// The head of an arrow from `from` to `to`, as one barb, the tip and the other barb. Each barb
-/// is 30 degrees off the shaft and four stroke widths long, at least 10 pixels.
+/// The points a line or arrow runs through, in order: `from`, each of `bends`, then `to`.
+pub fn line_points(
+    from: PointF,
+    bends: &[PointF],
+    to: PointF,
+) -> impl Iterator<Item = PointF> + '_ {
+    std::iter::once(from)
+        .chain(bends.iter().copied())
+        .chain([to])
+}
+
+/// The head at `to` of an arrow from `from` through `bends`, as one barb, the tip and the other
+/// barb, along the last segment. Each barb is 30 degrees off the shaft and four stroke widths
+/// long, at least 10 pixels.
 #[must_use]
-pub fn arrow_head(from: PointF, to: PointF, stroke_width: f32) -> [PointF; 3] {
+pub fn arrow_head(from: PointF, bends: &[PointF], to: PointF, stroke_width: f32) -> [PointF; 3] {
+    let from = bends.last().copied().unwrap_or(from);
     let length = (stroke_width * 4.0).max(10.0);
     let angle = (to.y - from.y).atan2(to.x - from.x);
     let barb = |side: f32| {
@@ -845,8 +863,12 @@ mod tests {
 
     #[test]
     fn arrow_head_barbs_sit_30_degrees_off_the_shaft_four_widths_long() {
-        let [left, tip, right] =
-            arrow_head(PointF { x: 0.0, y: 0.0 }, PointF { x: 100.0, y: 0.0 }, 4.0);
+        let [left, tip, right] = arrow_head(
+            PointF { x: 0.0, y: 0.0 },
+            &[],
+            PointF { x: 100.0, y: 0.0 },
+            4.0,
+        );
         let near = |point: PointF, x: f32, y: f32| {
             (point.x - x).abs() < 1e-4 && (point.y - y).abs() < 1e-4
         };
@@ -857,8 +879,30 @@ mod tests {
     }
 
     #[test]
+    fn a_bent_arrows_head_points_along_its_last_segment() {
+        let bent = arrow_head(
+            PointF { x: 0.0, y: 0.0 },
+            &[PointF { x: 100.0, y: -40.0 }],
+            PointF { x: 100.0, y: 50.0 },
+            1.0,
+        );
+        let straight = arrow_head(
+            PointF { x: 100.0, y: 0.0 },
+            &[],
+            PointF { x: 100.0, y: 50.0 },
+            1.0,
+        );
+        assert_eq!(bent, straight);
+    }
+
+    #[test]
     fn arrow_head_barbs_are_at_least_ten_pixels_for_thin_strokes() {
-        let [left, tip, _] = arrow_head(PointF { x: 0.0, y: 0.0 }, PointF { x: 0.0, y: 50.0 }, 1.0);
+        let [left, tip, _] = arrow_head(
+            PointF { x: 0.0, y: 0.0 },
+            &[],
+            PointF { x: 0.0, y: 50.0 },
+            1.0,
+        );
         assert!(((left.x - tip.x).hypot(left.y - tip.y) - 10.0).abs() < 1e-4);
     }
 

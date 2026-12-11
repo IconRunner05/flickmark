@@ -1,7 +1,8 @@
 use crate::bubble::Bubble;
-use crate::document::{Document, PointF, RectF, Shape, ShapeEntry, ShapeId};
+use crate::document::{Document, PointF, RectF, Shape, ShapeEntry, ShapeId, line_points};
 use crate::drawing::{snapped_to_45_degrees, squared};
 use crate::history::Command;
+use crate::line_draft::{LineDraft, LineKind};
 use crate::look::Look;
 use crate::selection::{
     BoxHandle, Handle, box_between, box_handle_at, dragged, handle_at, handles, inside, moved,
@@ -178,6 +179,36 @@ impl Drag {
                 to: at,
             })),
         })
+    }
+
+    /// The line or arrow drawn a click at a time that a release starts: the line or arrow tool
+    /// pressed on bare image and let go within `reach` image pixels of the press, a click
+    /// rather than a drag. `None` for every other drag.
+    #[must_use]
+    pub fn line_draft_on_release(&self, reach: f32) -> Option<LineDraft> {
+        let Self::Draw { tool, look, path } = self else {
+            return None;
+        };
+        let kind = match tool {
+            Tool::Arrow => LineKind::Arrow,
+            Tool::Line => LineKind::Line,
+            Tool::Select
+            | Tool::Rectangle
+            | Tool::Ellipse
+            | Tool::Pen
+            | Tool::Text
+            | Tool::Bubble
+            | Tool::Highlighter
+            | Tool::Redact
+            | Tool::Crop
+            | Tool::Spotlight
+            | Tool::Step => return None,
+        };
+        let start = *path.first()?;
+        let clicked = path
+            .iter()
+            .all(|at| (at.x - start.x).hypot(at.y - start.y) <= reach);
+        clicked.then(|| LineDraft::new(kind, *look, start))
     }
 
     /// The text box a release opens: a text or bubble the text or bubble tool pressed and let
@@ -359,11 +390,14 @@ fn kept_inside(rect: RectF, offset: PointF, within: RectF) -> RectF {
     }
 }
 
-/// Where Shift puts a dragged handle: on 45 degrees from a line's other end, or square with a
-/// box's opposite corner. Edge handles, which change one side only, are left where they are.
+/// Where Shift puts a dragged handle: on 45 degrees from the point before it on a line, or
+/// after it for the start, or square with a box's opposite corner. Edge handles, which
+/// change one side only, are left where they are.
 fn constrained_handle(shape: &Shape, handle: Handle, to: PointF) -> PointF {
-    let ends = match shape {
-        Shape::Arrow { from, to } | Shape::Line { from, to } => Some((*from, *to)),
+    let points: Vec<PointF> = match shape {
+        Shape::Arrow { from, bends, to } | Shape::Line { from, bends, to } => {
+            line_points(*from, bends, *to).collect()
+        }
         Shape::Rect { .. }
         | Shape::Ellipse { .. }
         | Shape::Pen(_)
@@ -372,16 +406,20 @@ fn constrained_handle(shape: &Shape, handle: Handle, to: PointF) -> PointF {
         | Shape::Redact { .. }
         | Shape::Spotlight(_)
         | Shape::Step(_)
-        | Shape::Bubble(_) => None,
+        | Shape::Bubble(_) => Vec::new(),
     };
-    match (handle, ends) {
-        (Handle::Start, Some((_, end))) => snapped_to_45_degrees(end, to),
-        (Handle::End, Some((start, _))) => snapped_to_45_degrees(start, to),
-        (Handle::Box(corner), _) => {
-            opposite_corner(shape, corner).map_or(to, |anchor| squared(anchor, to))
+    let anchor = match handle {
+        Handle::Box(corner) => {
+            return opposite_corner(shape, corner).map_or(to, |anchor| squared(anchor, to));
         }
-        (Handle::Start | Handle::End, None) => to,
-    }
+        Handle::Start => points.get(1),
+        Handle::Bend(index) => points.get(index),
+        Handle::End => points
+            .len()
+            .checked_sub(2)
+            .and_then(|index| points.get(index)),
+    };
+    anchor.map_or(to, |&anchor| snapped_to_45_degrees(anchor, to))
 }
 
 fn opposite_corner(shape: &Shape, corner: BoxHandle) -> Option<PointF> {
@@ -490,6 +528,7 @@ mod tests {
     fn line_shape() -> Shape {
         Shape::Line {
             from: point(100.0, 100.0),
+            bends: Vec::new(),
             to: point(150.0, 100.0),
         }
     }
@@ -515,6 +554,35 @@ mod tests {
             Start::Drag(drag) => Some(drag),
             Start::Type(origin) => panic!("a drag, not a text box at {origin:?}"),
         }
+    }
+
+    #[test]
+    fn a_click_with_the_line_or_arrow_tool_starts_a_line_drawn_a_click_at_a_time() {
+        let (document, _, _) = document();
+        let released = |tool, to: PointF| {
+            let at = point(190.0, 190.0);
+            let mut drag = drag(Drag::press(
+                &document,
+                tool,
+                Look::default_for(tool),
+                None,
+                at,
+                4.0,
+            ))
+            .expect("a press on bare image starts a drag");
+            drag.extend(to);
+            drag.line_draft_on_release(4.0)
+        };
+        for tool in [Tool::Arrow, Tool::Line] {
+            let draft = released(tool, point(192.0, 191.0)).expect("a click starts a line");
+            assert_eq!(draft.start(), point(190.0, 190.0));
+            assert_eq!(
+                released(tool, point(150.0, 190.0)),
+                None,
+                "a drag draws one segment"
+            );
+        }
+        assert_eq!(released(Tool::Rectangle, point(190.0, 190.0)), None);
     }
 
     fn dragged(press: Press, to: PointF, constrained: bool) -> Option<Command> {
@@ -720,6 +788,7 @@ mod tests {
             shape,
             Shape::Line {
                 from: point(100.0, 100.0),
+                bends: Vec::new(),
                 to: point(190.0, 100.0)
             }
         );

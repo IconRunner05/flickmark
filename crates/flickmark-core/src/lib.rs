@@ -15,6 +15,7 @@ mod drag;
 mod drawing;
 mod history;
 mod keys;
+mod line_draft;
 mod look;
 mod looks;
 mod options_menu;
@@ -43,13 +44,14 @@ pub use delivery::{
 pub use document::{
     Border, BorderWidth, Color, ContrastColors, Document, Fill, HighlightStrength, ImageError,
     Opacity, PointF, RectF, RedactMode, RedactStrength, RgbaImage, Shape, ShapeEntry, ShapeId,
-    SpotlightDim, Style, areas_outside, arrow_head, dimmed_areas, step_numbers,
+    SpotlightDim, Style, areas_outside, arrow_head, dimmed_areas, line_points, step_numbers,
 };
 pub use drag::{Drag, Press, Start, text_reopened_at};
 pub use history::{Change, Command, CommandError, CopiedShape, Cropping, History, Restack};
 pub use keys::{
     Activity, KeyAction, LineStep, TextKey, action_for_key, closes_window, tooltip_text,
 };
+pub use line_draft::LineDraft;
 pub use look::{Look, Property, PropertyError};
 pub use looks::Looks;
 pub use options_menu::{OptionsEntry, OptionsItem, Picked, options_menu};

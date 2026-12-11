@@ -506,6 +506,7 @@ mod tests {
         assert_eq!(solid.dress(Shape::Text(small)), (Shape::Text(large), style));
         let line = Shape::Line {
             from: at,
+            bends: Vec::new(),
             to: PointF { x: 9.0, y: 9.0 },
         };
         assert_eq!(solid.dress(line.clone()), (line, style));

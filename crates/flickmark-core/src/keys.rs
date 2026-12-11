@@ -43,6 +43,10 @@ pub enum KeyAction {
     /// Esc with the Crop tool, or its strip's Cancel: put back the crop the tool found and go
     /// back to the tool picked before Crop.
     CancelCrop,
+    /// Enter or Esc while a line or arrow is drawn a click at a time: it ends at its last point.
+    FinishLine,
+    /// Backspace while a line or arrow is drawn a click at a time: its last point goes.
+    RemoveLinePoint,
 }
 
 /// What a key does to the text box being typed into. Characters do not come through here: the
@@ -89,6 +93,8 @@ pub enum Activity {
     SavingAs,
     /// The Crop tool is picked, with no drag held.
     Cropping,
+    /// A line or arrow is being drawn a click at a time.
+    DrawingLine,
 }
 
 /// The editor's key map. `key` is the key's name as the editor's toolkit gives it: one
@@ -112,6 +118,12 @@ pub fn action_for_key(key: &str, modifiers: Modifiers, activity: Activity) -> Op
             _ => idle_action(key, modifiers),
         },
         Activity::EditingText => text_key(key, modifiers).map(KeyAction::Text),
+        Activity::DrawingLine if modifiers.ctrl || modifiers.shift => None,
+        Activity::DrawingLine => match key {
+            "enter" | "escape" => Some(KeyAction::FinishLine),
+            "backspace" => Some(KeyAction::RemoveLinePoint),
+            _ => None,
+        },
         // One drag stays one edit. Every key during a composition is the IME's.
         // A second Save As would drop the first one's answer.
         Activity::Dragging | Activity::Composing | Activity::SavingAs => None,
@@ -227,6 +239,17 @@ mod tests {
         win: false,
     };
     const CTRL: Modifiers = Modifiers { ctrl: true, ..NONE };
+
+    #[test]
+    fn enter_or_esc_finishes_a_line_drawn_a_click_at_a_time_and_backspace_takes_off_a_point() {
+        let drawing = |key, modifiers| action_for_key(key, modifiers, Activity::DrawingLine);
+        assert_eq!(drawing("enter", NONE), Some(KeyAction::FinishLine));
+        assert_eq!(drawing("escape", NONE), Some(KeyAction::FinishLine));
+        assert_eq!(drawing("backspace", NONE), Some(KeyAction::RemoveLinePoint));
+        for (key, modifiers) in [("z", CTRL), ("r", NONE), ("delete", NONE)] {
+            assert_eq!(drawing(key, modifiers), None, "{key}");
+        }
+    }
 
     #[test]
     fn enter_applies_and_esc_cancels_a_crop_and_every_other_key_means_what_it_did() {

@@ -1,4 +1,4 @@
-use crate::document::{Document, Fill, PointF, RectF, Shape, ShapeId, Style};
+use crate::document::{Document, Fill, PointF, RectF, Shape, ShapeId, Style, line_points};
 
 /// One of the eight points on a box's outline that resize it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,11 +14,13 @@ pub enum BoxHandle {
 }
 
 /// A point on a shape that a drag resizes it by: a box handle for shapes with an area or a
-/// pen stroke's bounds, an end point for lines and arrows.
+/// pen stroke's bounds, an end point or a bend for lines and arrows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handle {
     Box(BoxHandle),
     Start,
+    /// The line's or arrow's bend at this index, counted from its start.
+    Bend(usize),
     End,
 }
 
@@ -40,8 +42,16 @@ pub fn shape_at(document: &Document, point: PointF, tolerance: f32) -> Option<Sh
 #[must_use]
 pub fn handles(shape: &Shape) -> Vec<(Handle, PointF)> {
     match shape {
-        Shape::Arrow { from, to } | Shape::Line { from, to } => {
-            vec![(Handle::Start, *from), (Handle::End, *to)]
+        Shape::Arrow { from, bends, to } | Shape::Line { from, bends, to } => {
+            std::iter::once((Handle::Start, *from))
+                .chain(
+                    bends
+                        .iter()
+                        .enumerate()
+                        .map(|(index, bend)| (Handle::Bend(index), *bend)),
+                )
+                .chain([(Handle::End, *to)])
+                .collect()
         }
         Shape::Rect { .. }
         | Shape::Ellipse { .. }
@@ -151,12 +161,14 @@ pub fn moved(shape: &Shape, offset: PointF) -> Shape {
         ..rect
     };
     match shape {
-        Shape::Arrow { from, to } => Shape::Arrow {
+        Shape::Arrow { from, bends, to } => Shape::Arrow {
             from: shift(*from),
+            bends: bends.iter().copied().map(shift).collect(),
             to: shift(*to),
         },
-        Shape::Line { from, to } => Shape::Line {
+        Shape::Line { from, bends, to } => Shape::Line {
             from: shift(*from),
+            bends: bends.iter().copied().map(shift).collect(),
             to: shift(*to),
         },
         Shape::Rect { rect, fill } => Shape::Rect {
@@ -194,11 +206,41 @@ pub fn moved(shape: &Shape, offset: PointF) -> Shape {
 #[must_use]
 pub fn resized(shape: &Shape, handle: Handle, to: PointF, measure: impl Fn(&str) -> f32) -> Shape {
     let new_bounds = |handle| bounds(shape).map(|rect| resized_box(rect, handle, to));
+    let repointed = |from: PointF, bends: &[PointF], end: PointF| {
+        let mut bends = bends.to_vec();
+        match handle {
+            Handle::Start => Some((to, bends, end)),
+            Handle::End => Some((from, bends, to)),
+            Handle::Bend(index) => {
+                *bends.get_mut(index)? = to;
+                Some((from, bends, end))
+            }
+            Handle::Box(_) => None,
+        }
+    };
     match (shape, handle) {
-        (Shape::Arrow { to: end, .. }, Handle::Start) => Shape::Arrow { from: to, to: *end },
-        (Shape::Arrow { from, .. }, Handle::End) => Shape::Arrow { from: *from, to },
-        (Shape::Line { to: end, .. }, Handle::Start) => Shape::Line { from: to, to: *end },
-        (Shape::Line { from, .. }, Handle::End) => Shape::Line { from: *from, to },
+        (
+            Shape::Arrow {
+                from,
+                bends,
+                to: end,
+            },
+            Handle::Start | Handle::Bend(_) | Handle::End,
+        ) => repointed(*from, bends, *end).map_or_else(
+            || shape.clone(),
+            |(from, bends, to)| Shape::Arrow { from, bends, to },
+        ),
+        (
+            Shape::Line {
+                from,
+                bends,
+                to: end,
+            },
+            Handle::Start | Handle::Bend(_) | Handle::End,
+        ) => repointed(*from, bends, *end).map_or_else(
+            || shape.clone(),
+            |(from, bends, to)| Shape::Line { from, bends, to },
+        ),
         (Shape::Bubble(bubble), Handle::End) => Shape::Bubble(bubble.with_tail(to)),
         (Shape::Bubble(bubble), Handle::Box(handle)) => {
             Shape::Bubble(bubble.with_block(bubble.block().resized(handle, to, measure)))
@@ -250,10 +292,10 @@ pub fn resized(shape: &Shape, handle: Handle, to: PointF, measure: impl Fn(&str)
             | Shape::Redact { .. }
             | Shape::Spotlight(_)
             | Shape::Text(_),
-            Handle::Start | Handle::End,
+            Handle::Start | Handle::Bend(_) | Handle::End,
         )
-        | (Shape::Step(_), Handle::Box(_) | Handle::Start | Handle::End)
-        | (Shape::Bubble(_), Handle::Start) => shape.clone(),
+        | (Shape::Step(_), Handle::Box(_) | Handle::Start | Handle::Bend(_) | Handle::End)
+        | (Shape::Bubble(_), Handle::Start | Handle::Bend(_)) => shape.clone(),
     }
 }
 
@@ -273,8 +315,11 @@ const BOX_HANDLES: [BoxHandle; 8] = [
 #[must_use]
 pub fn hits(shape: &Shape, style: &Style, point: PointF, reach: f32) -> bool {
     match shape {
-        Shape::Arrow { from, to } | Shape::Line { from, to } => {
-            segment_distance(*from, *to, point) <= reach
+        Shape::Arrow { from, bends, to } | Shape::Line { from, bends, to } => {
+            line_points(*from, bends, *to)
+                .collect::<Vec<_>>()
+                .windows(2)
+                .any(|pair| segment_distance(pair[0], pair[1], point) <= reach)
         }
         Shape::Pen(points) => match points.as_slice() {
             [only] => distance(*only, point) <= reach,
@@ -522,6 +567,7 @@ mod tests {
     fn a_line_is_hit_within_the_tolerance_beyond_half_its_stroke() {
         let (history, ids) = document(vec![Shape::Line {
             from: point(0.0, 0.0),
+            bends: Vec::new(),
             to: point(100.0, 0.0),
         }]);
         let document = history.document();
@@ -529,6 +575,38 @@ mod tests {
         assert_eq!(shape_at(document, point(50.0, 4.0), 3.0), Some(ids[0]));
         assert_eq!(shape_at(document, point(50.0, 4.5), 3.0), None);
         assert_eq!(shape_at(document, point(104.5, 0.0), 3.0), None);
+    }
+
+    #[test]
+    fn a_bent_line_is_hit_along_each_segment_and_each_bend_has_a_handle_that_moves_it() {
+        let shape = Shape::Line {
+            from: point(0.0, 0.0),
+            bends: vec![point(100.0, 0.0)],
+            to: point(100.0, 100.0),
+        };
+        let (history, ids) = document(vec![shape.clone()]);
+        assert_eq!(
+            shape_at(history.document(), point(102.0, 50.0), 3.0),
+            Some(ids[0])
+        );
+        assert_eq!(shape_at(history.document(), point(50.0, 50.0), 3.0), None);
+        assert_eq!(
+            handle_at(&shape, point(99.0, 1.0), 3.0),
+            Some(Handle::Bend(0))
+        );
+        assert_eq!(
+            resized(&shape, Handle::Bend(0), point(80.0, 20.0), |_| 0.0),
+            Shape::Line {
+                from: point(0.0, 0.0),
+                bends: vec![point(80.0, 20.0)],
+                to: point(100.0, 100.0),
+            }
+        );
+        assert_eq!(
+            resized(&shape, Handle::Bend(1), point(80.0, 20.0), |_| 0.0),
+            shape,
+            "a bend the line does not have changes nothing"
+        );
     }
 
     #[test]
@@ -611,6 +689,7 @@ mod tests {
     fn a_line_resizes_by_its_end_points() {
         let shape = Shape::Arrow {
             from: point(0.0, 0.0),
+            bends: Vec::new(),
             to: point(10.0, 0.0),
         };
         assert_eq!(handle_at(&shape, point(11.0, 1.0), 2.0), Some(Handle::End));
@@ -619,6 +698,7 @@ mod tests {
             resized(&shape, Handle::End, point(5.0, 20.0), |_| 0.0),
             Shape::Arrow {
                 from: point(0.0, 0.0),
+                bends: Vec::new(),
                 to: point(5.0, 20.0),
             }
         );

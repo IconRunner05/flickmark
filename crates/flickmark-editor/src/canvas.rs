@@ -5,7 +5,7 @@ use std::sync::Arc;
 use flickmark_core::{
     Bubble, Color, Command, Document, Fill, Label, PointF, RectF, RgbaImage, Shape, ShapeId,
     SpotlightDim, Style, TextBlock, areas_outside, arrow_head, box_handles, dimmed_areas, handles,
-    step_numbers, text_on,
+    line_points, step_numbers, text_on,
 };
 use gpui::{
     App, BorderStyle, Bounds, Canvas, ContentMask, DispatchPhase, FillOptions, Hitbox,
@@ -60,9 +60,10 @@ pub(crate) enum Pointer {
         shift: bool,
         position: Point<Pixels>,
     },
-    Release {
-        shift: bool,
-    },
+    /// The pointer moved to `at` with no button down.
+    Hover { at: PointF, shift: bool },
+    /// The left button came up; `reach` is as for [`Pointer::Press`].
+    Release { shift: bool, reach: f32 },
     /// The right button went down over the canvas at `at`, `position` in the window.
     Menu {
         at: PointF,
@@ -280,13 +281,19 @@ fn listen_for_pointer(
                 window,
                 cx,
             );
+        } else if phase == DispatchPhase::Bubble && event.pressed_button.is_none() {
+            let hover = Pointer::Hover {
+                at: image_point(event.position),
+                shift: event.modifiers.shift,
+            };
+            on_move(hover, window, cx);
         }
     });
     let on_release = Rc::clone(on_pointer);
     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
             let shift = event.modifiers.shift;
-            on_release(Pointer::Release { shift }, window, cx);
+            on_release(Pointer::Release { shift, reach }, window, cx);
         }
     });
     let on_zoom = Rc::clone(on_pointer);
@@ -372,22 +379,18 @@ fn paint_shape(
     let width = px(style.stroke_width * fit.scale);
     let stroke = PathBuilder::stroke(width);
     match shape {
-        Shape::Line { from, to } => paint_polygon(
-            window,
-            stroke,
-            &[fit.point(*from), fit.point(*to)],
-            false,
-            color,
-        ),
-        Shape::Arrow { from, to } => {
-            let line = paint_polygon(
-                window,
-                PathBuilder::stroke(width),
-                &[fit.point(*from), fit.point(*to)],
-                false,
-                color,
-            );
-            let head = arrow_head(*from, *to, style.stroke_width).map(|p| fit.point(p));
+        Shape::Line { from, bends, to } => {
+            let points: Vec<_> = line_points(*from, bends, *to)
+                .map(|p| fit.point(p))
+                .collect();
+            paint_polygon(window, stroke, &points, false, color)
+        }
+        Shape::Arrow { from, bends, to } => {
+            let points: Vec<_> = line_points(*from, bends, *to)
+                .map(|p| fit.point(p))
+                .collect();
+            let line = paint_polygon(window, PathBuilder::stroke(width), &points, false, color);
+            let head = arrow_head(*from, bends, *to, style.stroke_width).map(|p| fit.point(p));
             line.and(paint_polygon(window, stroke, &head, false, color))
         }
         Shape::Rect {

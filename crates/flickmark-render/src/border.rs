@@ -1,6 +1,6 @@
 use flickmark_core::{
     BorderWidth, Color, Fill, GlyphMask, Opacity, PointF, RectF, Shape, ShapeEntry, TextMasks,
-    arrow_head,
+    arrow_head, line_points,
 };
 use tiny_skia::{
     BlendMode, FillRule, LineCap, LineJoin, Mask, Path, PathBuilder, Pixmap, Stroke, Transform,
@@ -83,10 +83,16 @@ pub(crate) fn draw_border(
     let casing = entry.style.stroke_width + 2.0 * reach;
     let outline = 2.0 * reach;
     match &entry.shape {
-        Shape::Line { from, to } => stroke_path(polyline(&[*from, *to]), casing),
-        Shape::Arrow { from, to } => {
-            stroke_path(polyline(&[*from, *to]), casing);
-            let head = arrow_head(*from, *to, entry.style.stroke_width);
+        Shape::Line { from, bends, to } => stroke_path(
+            polyline(&line_points(*from, bends, *to).collect::<Vec<_>>()),
+            casing,
+        ),
+        Shape::Arrow { from, bends, to } => {
+            stroke_path(
+                polyline(&line_points(*from, bends, *to).collect::<Vec<_>>()),
+                casing,
+            );
+            let head = arrow_head(*from, bends, *to, entry.style.stroke_width);
             stroke_path(polyline(&head), casing);
         }
         Shape::Rect { rect, fill } => {

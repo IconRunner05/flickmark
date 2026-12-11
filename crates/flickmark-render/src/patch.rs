@@ -1,5 +1,6 @@
 use flickmark_core::{
-    GlyphMask, PointF, RectF, RgbaImage, Shape, ShapeEntry, TextMasks, arrow_head, moved,
+    GlyphMask, PointF, RectF, RgbaImage, Shape, ShapeEntry, TextMasks, arrow_head, line_points,
+    moved,
 };
 use tiny_skia::{IntRect, Pixmap};
 
@@ -143,10 +144,10 @@ fn painted_box(entry: &ShapeEntry, masks: Option<&TextMasks>) -> Option<RectF> {
         ]
     };
     let points: Vec<PointF> = match &entry.shape {
-        Shape::Line { from, to } => vec![*from, *to],
-        Shape::Arrow { from, to } => {
-            let mut points = vec![*from, *to];
-            points.extend(arrow_head(*from, *to, entry.style.stroke_width));
+        Shape::Line { from, bends, to } => line_points(*from, bends, *to).collect(),
+        Shape::Arrow { from, bends, to } => {
+            let mut points: Vec<PointF> = line_points(*from, bends, *to).collect();
+            points.extend(arrow_head(*from, bends, *to, entry.style.stroke_width));
             points
         }
         Shape::Rect { rect, .. }

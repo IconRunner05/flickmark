@@ -173,14 +173,17 @@ mod tests {
         let shapes = [
             Shape::Arrow {
                 from: point(10.3, 12.7),
+                bends: Vec::new(),
                 to: point(70.6, 40.2),
             },
             Shape::Arrow {
                 from: point(90.5, 20.5),
+                bends: Vec::new(),
                 to: point(140.0, 60.0),
             },
             Shape::Line {
                 from: point(-15.0, -8.0),
+                bends: Vec::new(),
                 to: point(30.4, 25.9),
             },
             Shape::Rect {
@@ -251,6 +254,7 @@ mod tests {
 
         let line = Shape::Line {
             from: PointF { x: 20.0, y: 40.0 },
+            bends: Vec::new(),
             to: PointF { x: 180.0, y: 40.0 },
         };
         let white = RgbaImage::new(200, 80, vec![255; 200 * 80 * 4]).unwrap();

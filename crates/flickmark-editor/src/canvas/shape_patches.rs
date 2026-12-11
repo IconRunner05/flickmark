@@ -366,6 +366,7 @@ mod tests {
         };
         let arrow = Shape::Arrow {
             from: PointF { x: 4.0, y: 4.0 },
+            bends: Vec::new(),
             to: PointF { x: 40.0, y: 30.0 },
         };
         let rect = |fill| Shape::Rect {
@@ -440,6 +441,7 @@ mod tests {
         };
         let arrow = Shape::Arrow {
             from: PointF { x: 4.0, y: 4.0 },
+            bends: Vec::new(),
             to: PointF { x: 40.0, y: 30.0 },
         };
         let solid = Shape::Rect {

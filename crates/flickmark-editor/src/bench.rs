@@ -422,6 +422,7 @@ fn drags_over(rect: RectF, names: [&'static str; 5]) -> [ShapeDrag; 5] {
             x: rect.x,
             y: rect.y,
         },
+        bends: Vec::new(),
         to: corner,
     };
     let highlight = Shape::Highlight {
@@ -529,8 +530,22 @@ fn synthetic_shape(index: u32) -> Command {
         y: top + height,
     };
     let (shape, alpha) = match index % 9 {
-        0 => (Shape::Arrow { from, to }, 255),
-        1 => (Shape::Line { from, to }, 255),
+        0 => (
+            Shape::Arrow {
+                from,
+                bends: Vec::new(),
+                to,
+            },
+            255,
+        ),
+        1 => (
+            Shape::Line {
+                from,
+                bends: Vec::new(),
+                to,
+            },
+            255,
+        ),
         2 => (
             Shape::Rect {
                 rect,

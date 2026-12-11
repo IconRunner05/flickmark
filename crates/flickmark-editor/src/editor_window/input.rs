@@ -53,8 +53,15 @@ impl EditorView {
                 drag.extend(at);
                 self.shift = shift;
             }
+            Pointer::Hover { at, shift } => {
+                let Some((_, pointer)) = &mut self.line_draft else {
+                    return;
+                };
+                *pointer = at;
+                self.shift = shift;
+            }
             Pointer::Release { .. } if self.pan.is_some() => self.pan = None,
-            Pointer::Release { shift } => {
+            Pointer::Release { shift, reach } => {
                 if let Some(text_box) = &mut self.text_box {
                     text_box.edit_mut().release();
                     return;
@@ -62,7 +69,11 @@ impl EditorView {
                 let Some(drag) = self.drag.take() else {
                     return;
                 };
-                if let Some(command) = drag.command(shift, |line| line_width(line, window)) {
+                if let Some(draft) = drag.line_draft_on_release(reach) {
+                    self.selected = None;
+                    let pointer = draft.start();
+                    self.line_draft = Some((draft, pointer));
+                } else if let Some(command) = drag.command(shift, |line| line_width(line, window)) {
                     let copied = matches!(drag, Drag::Copy { .. });
                     self.apply(command);
                     if copied {
@@ -91,7 +102,8 @@ impl EditorView {
                 position,
             } => {
                 self.menu = None;
-                let idle = self.text_box.is_none() && self.drag.is_none();
+                let idle =
+                    self.text_box.is_none() && self.drag.is_none() && self.line_draft.is_none();
                 if let Some(id) = shape_at(&self.document, at, reach).filter(|_| idle) {
                     self.selected = Some(id);
                     self.menu = Some(ShapeMenu::open(id, position, &self.document, window, cx));
@@ -121,6 +133,17 @@ impl EditorView {
         {
             self.drag = None;
             self.act(KeyAction::ApplyCrop, window, cx);
+            return;
+        }
+        if let Some((draft, pointer)) = &mut self.line_draft {
+            // A double-click's first press already placed its point.
+            if double_click {
+                self.finish_line();
+            } else {
+                draft.add_point(at, self.shift);
+                *pointer = at;
+            }
+            cx.notify();
             return;
         }
         if let Some(text_box) = &mut self.text_box {
@@ -172,7 +195,7 @@ impl EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.drag.is_some() {
+        if self.drag.is_some() || self.line_draft.is_some() {
             self.shift = event.modifiers.shift;
             cx.notify();
         }
@@ -195,6 +218,7 @@ impl EditorView {
             (Some(_), _, _) => Activity::SavingAs,
             (None, Some(text_box), _) => text_box.edit().activity(),
             (None, None, Some(_)) => Activity::Dragging,
+            (None, None, None) if self.line_draft.is_some() => Activity::DrawingLine,
             (None, None, None) if self.cropping.is_some() => Activity::Cropping,
             (None, None, None) => Activity::Idle,
         };
@@ -273,6 +297,14 @@ impl EditorView {
             KeyAction::CancelCrop => {
                 if let Some(cropping) = self.cropping.take() {
                     self.pick_tool(cropping.back_to(), window, cx);
+                }
+            }
+            KeyAction::FinishLine => self.finish_line(),
+            KeyAction::RemoveLinePoint => {
+                if let Some((draft, _)) = &mut self.line_draft
+                    && !draft.remove_point()
+                {
+                    self.line_draft = None;
                 }
             }
             KeyAction::Text(TextKey::Commit) => self.close_text_box(window),

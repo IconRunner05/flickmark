@@ -175,6 +175,7 @@ fn lines() -> Vec<Command> {
         add(
             Shape::Line {
                 from: point(8.0, 8.0),
+                bends: Vec::new(),
                 to: point(88.0, 20.0),
             },
             WHITE,
@@ -183,6 +184,7 @@ fn lines() -> Vec<Command> {
         add(
             Shape::Arrow {
                 from: point(10.0, 56.0),
+                bends: Vec::new(),
                 to: point(80.0, 32.0),
             },
             RED,
@@ -243,6 +245,7 @@ fn highlight_over_shapes() -> Vec<Command> {
         add(
             Shape::Line {
                 from: point(4.0, 32.0),
+                bends: Vec::new(),
                 to: point(92.0, 32.0),
             },
             WHITE,
@@ -264,6 +267,7 @@ fn redact() -> Vec<Command> {
         add(
             Shape::Line {
                 from: point(4.0, 32.0),
+                bends: Vec::new(),
                 to: point(92.0, 32.0),
             },
             WHITE,
@@ -290,6 +294,7 @@ fn redact() -> Vec<Command> {
         add(
             Shape::Arrow {
                 from: point(20.0, 56.0),
+                bends: Vec::new(),
                 to: point(76.0, 16.0),
             },
             RED,
@@ -403,6 +408,7 @@ fn shadows() -> Vec<Command> {
         shadowed(
             Shape::Line {
                 from: point(8.0, 8.0),
+                bends: Vec::new(),
                 to: point(40.0, 8.0),
             },
             WHITE,
@@ -412,6 +418,7 @@ fn shadows() -> Vec<Command> {
         shadowed(
             Shape::Arrow {
                 from: point(52.0, 24.0),
+                bends: Vec::new(),
                 to: point(88.0, 6.0),
             },
             RED,
@@ -481,6 +488,7 @@ fn borders() -> Vec<Command> {
         bordered(
             Shape::Line {
                 from: point(8.0, 8.0),
+                bends: Vec::new(),
                 to: point(40.0, 8.0),
             },
             (RED, 3.0, Fill::Hollow),
@@ -490,6 +498,7 @@ fn borders() -> Vec<Command> {
         bordered(
             Shape::Arrow {
                 from: point(52.0, 24.0),
+                bends: Vec::new(),
                 to: point(88.0, 8.0),
             },
             (RED, 3.0, Fill::Hollow),
