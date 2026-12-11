@@ -4,6 +4,23 @@ Notable changes in each release. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 1.1.0 (2026-12-11)
+
+Changes from the first round of feedback. This build is still not code-signed, so it is
+marked as a pre-release and Windows SmartScreen asks before the first run.
+
+- Text is now a box, as in a word processor. Drag with the text tool to set its width and
+  height, and the text wraps inside it; a click still opens a box that grows with the text.
+  A selected text has handles on its sides and corners to resize it, and aligns across and
+  down from the same grid of nine as a speech bubble. Its background and border fill the box.
+- Lines and arrows can bend. A drag still draws one straight line. A click starts a line
+  drawn a click at a time: each click adds a point, Backspace takes off the last one, and
+  Enter, Esc or a double-click finishes it. Shift keeps each segment at 45 degrees. A
+  selected line or arrow has a handle on every bend.
+- The zoom panel now shows whenever the picture is not at actual size, including when a
+  large capture opens shrunk to fit the window.
+- A text alignment saved by 1.0.0 (left, center or right) is kept, at the top of the box.
+
 ## 1.0.0 (2026-12-07)
 
 The first release. Flickmark is a screenshot and markup tool for Windows 11, in one portable
