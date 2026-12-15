@@ -16,10 +16,15 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/editor-markup.png" width="800" alt="The Flickmark editor with a captured web page marked up: a redacted address bar, a rectangle, a spotlight, numbered steps, an arrow and a highlight, each labelled with a speech bubble">
+  <img src="docs/screenshots/editor-tool-menu.png" width="800" alt="The Flickmark editor with the shape tool menu open, listing arrow, line, rectangle, ellipse and pen with their keys"><br>
+  <a href="#features">More screenshots</a>
 </p>
 
 ## Features
+
+<p align="center">
+  <img src="docs/screenshots/editor-markup.png" width="800" alt="The Flickmark editor with a captured web page marked up: a redacted address bar, a rectangle, a spotlight, numbered steps, an arrow and a highlight, each labelled with a speech bubble">
+</p>
 
 - **Capture** a region, a window, a whole monitor or the last region again, from a hotkey, the
   tray or the capture panel, with an optional 3, 5 or 10 second countdown. The screen freezes
@@ -128,9 +133,9 @@ The property strip beside the tools sets colour, stroke, fill and its opacity, s
 text size, alignment and background, and redaction and spotlight strength. Each tool remembers
 its own look, across restarts too.
 
-| Shape tools | Colour picker |
-| --- | --- |
-| ![The shape tool menu open in the editor, listing arrow, line, rectangle, ellipse and pen with their keys](docs/screenshots/editor-tool-menu.png) | ![The colour picker open from the property strip, with a hex field, a From image button and a palette](docs/screenshots/editor-colour-picker.png) |
+<p align="center">
+  <img src="docs/screenshots/editor-colour-picker.png" width="800" alt="The colour picker open from the property strip, with a hex field, a From image button and a palette">
+</p>
 
 ## Settings
 
