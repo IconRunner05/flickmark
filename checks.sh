@@ -75,7 +75,7 @@ license=$(sed -n 's/^license = "\(.*\)"$/\1/p' Cargo.toml)
 for file in yaml installer.yaml locale.en-US.yaml; do
     winget_line "$file" 'PackageIdentifier: Flickmark.Flickmark'
     winget_line "$file" 'PackageVersion: "@VERSION@"'
-    winget_line "$file" 'ManifestVersion: 1.12.0'
+    winget_line "$file" 'ManifestVersion: 1.28.0'
 done
 winget_line installer.yaml 'InstallerType: portable'
 winget_line installer.yaml '  - flickmark'
