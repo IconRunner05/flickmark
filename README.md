@@ -15,6 +15,10 @@
   <img src="https://img.shields.io/badge/Windows%2011-22H2%2B%20x64-0A84FF" alt="Windows 11 22H2 or later, x64">
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/editor-markup.png" width="800" alt="The Flickmark editor with a captured web page marked up: a redacted address bar, a rectangle, a spotlight, numbered steps, an arrow and a highlight, each labelled with a speech bubble">
+</p>
+
 ## Features
 
 - **Capture** a region, a window, a whole monitor or the last region again, from a hotkey, the
@@ -124,7 +128,13 @@ The property strip beside the tools sets colour, stroke, fill and its opacity, s
 text size, alignment and background, and redaction and spotlight strength. Each tool remembers
 its own look, across restarts too.
 
+| Shape tools | Colour picker |
+| --- | --- |
+| ![The shape tool menu open in the editor, listing arrow, line, rectangle, ellipse and pen with their keys](docs/screenshots/editor-tool-menu.png) | ![The colour picker open from the property strip, with a hex field, a From image button and a palette](docs/screenshots/editor-colour-picker.png) |
+
 ## Settings
+
+<img src="docs/screenshots/settings.png" width="320" align="right" alt="The Flickmark settings window: after-capture action, toolbar position, thumbnail time, start with Windows, save folder and format, and the five hotkeys">
 
 Open **Settings** from the tray menu. Changes are kept at once in `flickmark.toml`:
 
@@ -204,3 +214,5 @@ requested by the user or the person installing or operating it.
 
 MIT or Apache-2.0, at your option ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
 Third-party assets are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The screenshots show Wikipedia's [Screenshot](https://en.wikipedia.org/wiki/Screenshot) article,
+whose text is available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
