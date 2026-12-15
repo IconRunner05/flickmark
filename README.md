@@ -188,8 +188,12 @@ are unsigned pre-releases until the first signed release.
 Team roles:
 
 - Authors and committers: the [repository's contributors](https://github.com/IconRunner05/flickmark/graphs/contributors)
-- Reviewers: the [repository's contributors](https://github.com/IconRunner05/flickmark/graphs/contributors)
-- Approvers: [IconRunner05](https://github.com/IconRunner05)
+- Reviewers: the [repository's contributors](https://github.com/IconRunner05/flickmark/graphs/contributors).
+  A change from anyone outside the team is reviewed by a team member before it is merged.
+- Approvers: [IconRunner05](https://github.com/IconRunner05), who approves each release before it is signed.
+
+Only Flickmark's own release exe is signed, and only when GitHub Actions has built it from this
+repository by its release workflow.
 
 ## Privacy policy
 

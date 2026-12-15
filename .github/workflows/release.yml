@@ -49,6 +49,8 @@ jobs:
         run: |
           awk -v heading="## $VERSION" '$0 == heading || index($0, heading " ") == 1 { on = 1; next } on && /^## / { exit } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md" || { echo "FAIL: CHANGELOG.md has no notes under ## $VERSION"; exit 1; }
+          printf '\n---\n\n[Code signing policy](%s/%s#code-signing-policy): free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" >> "$RUNNER_TEMP/notes.md"
 
       - name: Download the scanned exe
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
