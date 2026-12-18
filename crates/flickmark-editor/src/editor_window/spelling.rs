@@ -33,7 +33,7 @@ impl EditorView {
         self.spell_check = Some(cx.spawn(async move |view, cx| {
             // A request dropped unanswered has no answer: the checker stopped or a newer request
             // replaced it.
-            let Ok(found) = answer.await else {
+            let Some(found) = answer.await else {
                 return;
             };
             // A closed editor has no box to show the answer in.
@@ -68,7 +68,7 @@ impl EditorView {
                 suggest(&text, reply);
                 self.suggesting = Some(cx.spawn_in(window, async move |view, cx| {
                     // A request dropped unanswered has no suggestions to show.
-                    let Ok(suggestions) = answer.await else {
+                    let Some(suggestions) = answer.await else {
                         return;
                     };
                     // A closed editor has no box to open the menu on.
