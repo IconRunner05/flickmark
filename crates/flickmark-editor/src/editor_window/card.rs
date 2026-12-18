@@ -9,23 +9,28 @@ use gpui::{
 
 use super::{EditorView, Held, update_while_open};
 use crate::canvas::rgba;
-use crate::placement::{CARD_INSET, canvas_size, fitted_placement, shown_area};
+use crate::placement::{ActualScale, CARD_INSET, canvas_size, fitted_placement, shown_area};
 use crate::theme::Theme;
 use crate::zoom_panel::{OnPanelInput, PanelInput, Viewport, scrollbars, zoom_panel};
 
 impl EditorView {
+    /// 100% in this window now.
+    pub(super) fn actual_scale(&self, window: &Window) -> ActualScale {
+        ActualScale::new(self.display_size, self.capture_scale, window.scale_factor())
+    }
+
     /// What the canvas shows now: the fitted placement until the image is zoomed or panned.
     pub(super) fn viewport(&self, window: &Window) -> Viewport {
         let room = canvas_size(window.viewport_size());
-        let scale_factor = window.scale_factor();
+        let actual_scale = self.actual_scale(window);
         let changing_crop = self.tool == Tool::Crop;
         Viewport {
             area: shown_area(&self.document, changing_crop),
             placement: self.placement.unwrap_or_else(|| {
-                fitted_placement(&self.document, changing_crop, room, scale_factor)
+                fitted_placement(&self.document, changing_crop, room, actual_scale)
             }),
             room,
-            scale_factor,
+            actual_scale,
         }
     }
 

@@ -11,10 +11,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use flickmark_core::{
-    Color, ColorValue, Command, CommandError, CopiedShape, Cropping, Delivered, DeliveryError,
-    Document, Drag, History, KeyAction, LineDraft, Looks, Monitor, Output, PointF, Property,
-    PropertyError, RectF, Restack, RgbaImage, Shape, ShapeId, TextBlockError, TextEditError,
-    TextMasks, TextOrigin, Tool, delivery_notice, save_as_notice,
+    CaptureDisplaySize, Color, ColorValue, Command, CommandError, CopiedShape, Cropping, Delivered,
+    DeliveryError, Document, Drag, History, KeyAction, LineDraft, Looks, Monitor, Output, PointF,
+    Property, PropertyError, RectF, Restack, RgbaImage, Shape, ShapeId, TextBlockError,
+    TextEditError, TextMasks, TextOrigin, Tool, delivery_notice, save_as_notice,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -29,7 +29,9 @@ use crate::canvas::{OnPointer, Overlay, PaintOver, Previews, document_canvas, re
 use crate::caption::{CaptionRow, min_width};
 use crate::frost::Frost;
 use crate::menu::MenuRow;
-use crate::placement::{Fit, MIN_HEIGHT, Placement, opening_size, refit_size};
+use crate::placement::{
+    ActualScale, Fit, MIN_HEIGHT, Placement, capture_display_size, opening_size, refit_size,
+};
 use crate::settings_window::settings_opener;
 use crate::shape_menu::ShapeMenu;
 use crate::spell_menu::SpellMenu;
@@ -159,6 +161,10 @@ struct EditorView {
     shift: bool,
     /// `None` while the image is fitted to the canvas, the default and Ctrl+0.
     placement: Option<Placement>,
+    /// The scale of the monitor the capture came from, when known.
+    capture_scale: Option<f32>,
+    /// How large the capture shows at 100%, as last read for a frame.
+    display_size: CaptureDisplaySize,
     /// The part of the image the window was last sized round.
     sized_for: RectF,
     /// The capture's average colour, which glows round the image card.
@@ -191,8 +197,13 @@ struct EditorView {
 }
 
 impl EditorView {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the document, where it came from and goes, and the window it opens in"
+    )]
     fn new(
         document: Document,
+        capture_scale: Option<f32>,
         outputs: Option<Outputs>,
         masks: MasksFor,
         log: Log,
@@ -237,6 +248,8 @@ impl EditorView {
             _frost: frost,
             log,
             shift: false,
+            capture_scale,
+            display_size: capture_display_size(cx),
             sized_for,
             placement: None,
             held: None,
@@ -447,9 +460,9 @@ impl EditorView {
         };
         let smallest = size(min_width(cx), MIN_HEIGHT);
         let origin = window.bounds().origin;
-        let scale = window.scale_factor();
         let work_area = display.visible_bounds();
-        window.resize(refit_size(kept, scale, origin, work_area, smallest));
+        let actual_scale = self.actual_scale(window);
+        window.resize(refit_size(kept, actual_scale, origin, work_area, smallest));
     }
 
     fn refresh(&mut self) {
@@ -714,6 +727,7 @@ impl EditorView {
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.display_size = capture_display_size(cx);
         self.refit_window(window, cx);
         let theme = Theme::for_appearance(window.appearance(), self.surface, hover_time(cx));
         let view = cx.entity().downgrade();
@@ -730,7 +744,7 @@ impl Render for EditorView {
         let canvas = document_canvas(
             Rc::clone(&self.document),
             Arc::clone(&self.base),
-            self.placement,
+            self.viewport(window).placement,
             Rc::clone(&self.previews),
             overlay,
             theme,
@@ -872,7 +886,18 @@ pub(crate) fn open_with(
     let options = window_options(cx, document.kept_area(), monitor, surface);
     let (window, win32) = open_window(cx, options, |window, cx| {
         on_open(window, cx);
-        cx.new(|cx| EditorView::new(document, outputs, masks, log, surface, window, cx))
+        cx.new(|cx| {
+            EditorView::new(
+                document,
+                monitor.map(|monitor| monitor.scale),
+                outputs,
+                masks,
+                log,
+                surface,
+                window,
+                cx,
+            )
+        })
     })?;
     Ok(EditorWindow { window, win32 })
 }
@@ -1021,9 +1046,11 @@ fn window_options(
     let work_area = display.map_or(size(px(1280.0), px(800.0)), |display| {
         display.visible_bounds().size
     });
-    let scale = monitor.map_or(1.0, |monitor| monitor.scale);
+    let capture_scale = monitor.map(|monitor| monitor.scale);
+    let window_scale = capture_scale.unwrap_or(1.0);
+    let actual_scale = ActualScale::new(capture_display_size(cx), capture_scale, window_scale);
     let smallest = size(min_width(cx), MIN_HEIGHT);
-    let window_size = opening_size(shown, scale, work_area, smallest);
+    let window_size = opening_size(shown, actual_scale, work_area, smallest);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             display_id,

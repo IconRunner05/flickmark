@@ -279,7 +279,7 @@ impl EditorView {
                 self.placement = (!viewport.fit_is_actual_size()).then(|| {
                     viewport
                         .placement
-                        .actual_size(centre, viewport.scale_factor)
+                        .actual_size(centre, viewport.actual_scale)
                 });
             }
             KeyAction::OpenSettings => {

@@ -16,7 +16,7 @@ use gpui::{
 use smallvec::smallvec;
 
 use crate::frost::capture_drawn;
-use crate::placement::{Fit, Placement, fitted_placement, shown_area};
+use crate::placement::{Fit, Placement, shown_area};
 use crate::text::paint_label;
 use crate::theme::Theme;
 
@@ -113,7 +113,7 @@ const PIXELS_PER_WHEEL_LINE: f32 = 20.0;
 pub(crate) fn document_canvas(
     document: Rc<Document>,
     base: Arc<RenderImage>,
-    placement: Option<Placement>,
+    placement: Placement,
     previews: Rc<Previews>,
     overlay: Overlay,
     theme: Theme,
@@ -125,9 +125,6 @@ pub(crate) fn document_canvas(
             let image = document.base();
             let scale_factor = window.scale_factor();
             let shown = shown_area(&document, overlay.crop_handles);
-            let placement = placement.unwrap_or_else(|| {
-                fitted_placement(&document, overlay.crop_handles, bounds.size, scale_factor)
-            });
             let fit = Fit::new(bounds, image, shown, placement, scale_factor);
             let shown_bounds = fit.bounds(shown);
             // Nothing a crop leaves out is drawn.

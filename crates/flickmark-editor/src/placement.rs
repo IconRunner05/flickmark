@@ -1,5 +1,7 @@
-use flickmark_core::{Document, PointF, RectF, RgbaImage};
-use gpui::{Bounds, Pixels, Point, Size, point, px, size};
+use std::rc::Rc;
+
+use flickmark_core::{CaptureDisplaySize, Document, PointF, RectF, RgbaImage};
+use gpui::{App, Bounds, Global, Pixels, Point, Size, point, px, size};
 
 /// Zoom stops between these scales, in screen pixels per image pixel.
 const MIN_SCALE: f32 = 0.05;
@@ -20,18 +22,63 @@ pub(crate) fn canvas_size(client: Size<Pixels>) -> Size<Pixels> {
     )
 }
 
-/// The client size the editor opens at for the `shown` part of its image on a monitor of
-/// `scale` physical pixels per DIP with a `work_area` in DIPs: that part at 100%, one image
-/// pixel per device pixel, filling its card, shrunk to fit the work area, and never smaller
-/// than `smallest`.
+/// The DIPs one image pixel takes at 100%.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ActualScale(f32);
+
+impl ActualScale {
+    /// 100% in a window of `window_scale` physical pixels per DIP, for a capture from a monitor
+    /// of `capture_scale`: its size on that monitor under [`CaptureDisplaySize::OnScreen`], one
+    /// device pixel under [`CaptureDisplaySize::ActualPixels`]. A capture from an unknown
+    /// monitor counts as from the window's own, so both show it alike.
+    pub(crate) fn new(
+        display_size: CaptureDisplaySize,
+        capture_scale: Option<f32>,
+        window_scale: f32,
+    ) -> Self {
+        Self(match display_size {
+            CaptureDisplaySize::OnScreen => 1.0 / capture_scale.unwrap_or(window_scale),
+            CaptureDisplaySize::ActualPixels => 1.0 / window_scale,
+        })
+    }
+
+    pub(crate) fn dips_per_pixel(self) -> f32 {
+        self.0
+    }
+}
+
+struct DisplaySizeReader(Rc<dyn Fn() -> CaptureDisplaySize>);
+
+impl Global for DisplaySizeReader {}
+
+/// Lets editors read how large a capture shows at 100% with `read`, on every frame, so a change
+/// shows at once. Until the app calls this, editors show [`CaptureDisplaySize::OnScreen`].
+pub fn follow_capture_display_size(cx: &mut App, read: impl Fn() -> CaptureDisplaySize + 'static) {
+    cx.set_global(DisplaySizeReader(Rc::new(read)));
+}
+
+/// How large a capture shows at 100% now.
+pub(crate) fn capture_display_size(cx: &App) -> CaptureDisplaySize {
+    cx.try_global::<DisplaySizeReader>()
+        .map_or(CaptureDisplaySize::default(), |DisplaySizeReader(read)| {
+            read()
+        })
+}
+
+/// The client size the editor opens at for the `shown` part of its image, at `actual_scale`
+/// DIPs per image pixel, with a `work_area` in DIPs: that part at 100%, filling its card, shrunk
+/// to fit the work area, and never smaller than `smallest`.
 pub(crate) fn opening_size(
     shown: RectF,
-    scale: f32,
+    actual_scale: ActualScale,
     work_area: Size<Pixels>,
     smallest: Size<Pixels>,
 ) -> Size<Pixels> {
     let chrome = size(CARD_INSET * 2.0, CAPTION_ROW + CARD_INSET);
-    let (width, height) = (shown.width / scale, shown.height / scale);
+    let (width, height) = (
+        shown.width * actual_scale.dips_per_pixel(),
+        shown.height * actual_scale.dips_per_pixel(),
+    );
     let shrink = (f32::from(work_area.width - chrome.width) / width)
         .min(f32::from(work_area.height - chrome.height) / height)
         .min(1.0);
@@ -48,13 +95,13 @@ pub(crate) fn opening_size(
 /// `origin` in the `work_area` as its work area, and never smaller than `smallest`.
 pub(crate) fn refit_size(
     shown: RectF,
-    scale: f32,
+    actual_scale: ActualScale,
     origin: Point<Pixels>,
     work_area: Bounds<Pixels>,
     smallest: Size<Pixels>,
 ) -> Size<Pixels> {
     let room = size(work_area.right() - origin.x, work_area.bottom() - origin.y);
-    opening_size(shown, scale, room.max(&smallest), smallest)
+    opening_size(shown, actual_scale, room.max(&smallest), smallest)
 }
 
 /// Where the image sits on the canvas: its top-left corner, relative to the canvas, and its
@@ -67,12 +114,12 @@ pub(crate) struct Placement {
 
 impl Placement {
     /// The image placed so its `area`, in image pixels, is centred on a canvas of size `room`,
-    /// as large as fits but never more than one image pixel per device pixel. The
-    /// area is the whole image or its crop.
-    pub(crate) fn fitted(room: Size<Pixels>, area: RectF, scale_factor: f32) -> Self {
+    /// as large as fits but never more than 100%, `actual_scale` DIPs per image pixel. The area is
+    /// the whole image or its crop.
+    pub(crate) fn fitted(room: Size<Pixels>, area: RectF, actual_scale: ActualScale) -> Self {
         let scale = (f32::from(room.width) / area.width)
             .min(f32::from(room.height) / area.height)
-            .min(1.0 / scale_factor)
+            .min(actual_scale.dips_per_pixel())
             .max(MIN_SCALE);
         Self {
             corner: point(
@@ -94,10 +141,10 @@ impl Placement {
         }
     }
 
-    /// At one image pixel per device pixel, `around`, a canvas point, staying over the same
-    /// image pixel.
-    pub(crate) fn actual_size(self, around: Point<Pixels>, scale_factor: f32) -> Self {
-        self.zoomed(1.0 / scale_factor / self.scale, around)
+    /// At 100%, `actual_scale` DIPs per image pixel, `around`, a canvas point, staying over the
+    /// same image pixel.
+    pub(crate) fn actual_size(self, around: Point<Pixels>, actual_scale: ActualScale) -> Self {
+        self.zoomed(actual_scale.dips_per_pixel() / self.scale, around)
     }
 
     /// Moved so the image point `at` sits in the middle of a canvas of `room`.
@@ -173,10 +220,10 @@ pub(crate) fn fitted_placement(
     document: &Document,
     changing_crop: bool,
     room: Size<Pixels>,
-    scale_factor: f32,
+    actual_scale: ActualScale,
 ) -> Placement {
     let shown = shown_area(document, changing_crop);
-    Placement::fitted(room, shown, scale_factor)
+    Placement::fitted(room, shown, actual_scale)
 }
 
 /// The part of `document`'s image the canvas shows: what its crop keeps, or the whole image
@@ -266,8 +313,56 @@ mod tests {
         height: px(600.0),
     };
 
+    #[test]
+    fn a_capture_shows_at_its_on_screen_size_unless_set_to_actual_pixels() {
+        let device_pixels = |display_size, capture_scale, window_scale: f32| {
+            ActualScale::new(display_size, capture_scale, window_scale).dips_per_pixel()
+                * window_scale
+        };
+        let (on_screen, actual) = (
+            CaptureDisplaySize::OnScreen,
+            CaptureDisplaySize::ActualPixels,
+        );
+        assert!((device_pixels(on_screen, Some(1.25), 2.0) - 1.6).abs() < 1e-6);
+        assert!((device_pixels(actual, Some(1.25), 2.0) - 1.0).abs() < 1e-6);
+        for scale in [1.0, 1.5, 2.0] {
+            assert_eq!(
+                ActualScale::new(on_screen, Some(scale), scale),
+                ActualScale::new(actual, Some(scale), scale),
+                "{scale}"
+            );
+            assert_eq!(
+                ActualScale::new(on_screen, None, scale),
+                ActualScale::new(actual, None, scale),
+                "an unknown monitor at {scale}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_capture_at_its_on_screen_size_maps_the_pointer_to_the_pixel_under_it() {
+        let image = image(400, 300);
+        let window_scale = 2.0;
+        let actual = ActualScale::new(CaptureDisplaySize::OnScreen, Some(1.25), window_scale);
+        let canvas = Bounds::new(point(px(0.0), px(0.0)), CANVAS);
+        let placement = Placement::fitted(CANVAS, all_of(&image), actual);
+        let fit = Fit::new(canvas, &image, all_of(&image), placement, window_scale);
+        assert!((fit.image_bounds.size.width - px(320.0)).abs() < px(1e-3));
+        let pointer = fit.origin + point(px(80.0), px(40.0));
+        let under = fit.image_point(pointer);
+        assert!(
+            (under.x - 100.0).abs() < 1e-3 && (under.y - 50.0).abs() < 1e-3,
+            "{under:?}"
+        );
+    }
+
     fn image(width: u32, height: u32) -> RgbaImage {
         RgbaImage::new(width, height, vec![0; width as usize * height as usize * 4]).unwrap()
+    }
+
+    /// 100% at one image pixel per device pixel of a window of `window_scale`.
+    fn one_device_pixel(window_scale: f32) -> ActualScale {
+        ActualScale::new(CaptureDisplaySize::ActualPixels, None, window_scale)
     }
 
     fn all_of(image: &RgbaImage) -> RectF {
@@ -281,7 +376,7 @@ mod tests {
             canvas,
             &image,
             all_of(&image),
-            Placement::fitted(CANVAS, all_of(&image), scale_factor),
+            Placement::fitted(CANVAS, all_of(&image), one_device_pixel(scale_factor)),
             scale_factor,
         )
     }
@@ -291,7 +386,8 @@ mod tests {
         let image = image(301, 157);
         let canvas = Bounds::new(point(px(0.3), px(41.7)), size(px(997.0), px(603.0)));
         for scale_factor in [1.0, 1.25, 1.5, 1.75, 2.0] {
-            let placement = Placement::fitted(canvas.size, all_of(&image), scale_factor);
+            let placement =
+                Placement::fitted(canvas.size, all_of(&image), one_device_pixel(scale_factor));
             let fit = Fit::new(canvas, &image, all_of(&image), placement, scale_factor);
             assert!(
                 (fit.scale * scale_factor - 1.0).abs() < 1e-6,
@@ -333,7 +429,7 @@ mod tests {
                 canvas,
                 &image,
                 crop,
-                Placement::fitted(CANVAS, crop, 1.0),
+                Placement::fitted(CANVAS, crop, one_device_pixel(1.0)),
                 1.0,
             );
             fit.bounds(crop)
@@ -366,12 +462,17 @@ mod tests {
         let smallest = size(px(584.0), MIN_HEIGHT);
         for (width, height, scale) in [(600, 300, 1.0), (900, 600, 1.5), (300, 200, 2.0)] {
             let image = image(width, height);
-            let canvas = canvas_size(opening_size(all_of(&image), scale, work_area, smallest));
+            let canvas = canvas_size(opening_size(
+                all_of(&image),
+                one_device_pixel(scale),
+                work_area,
+                smallest,
+            ));
             let fit = Fit::new(
                 Bounds::new(point(px(0.0), px(0.0)), canvas),
                 &image,
                 all_of(&image),
-                Placement::fitted(canvas, all_of(&image), scale),
+                Placement::fitted(canvas, all_of(&image), one_device_pixel(scale)),
                 scale,
             );
             assert!(
@@ -384,20 +485,30 @@ mod tests {
             );
         }
         assert_eq!(
-            opening_size(all_of(&image(600, 300)), 1.0, work_area, smallest),
+            opening_size(
+                all_of(&image(600, 300)),
+                one_device_pixel(1.0),
+                work_area,
+                smallest
+            ),
             size(px(624.0), px(360.0)),
             "the image fills its card, 12 px inside the window and below the 48 px row"
         );
         assert_eq!(
-            opening_size(all_of(&image(100, 50)), 1.0, work_area, smallest),
+            opening_size(
+                all_of(&image(100, 50)),
+                one_device_pixel(1.0),
+                work_area,
+                smallest
+            ),
             smallest,
             "never smaller than the toolbar needs"
         );
         let large = image(3000, 2000);
-        let window = opening_size(all_of(&large), 1.0, work_area, smallest);
+        let window = opening_size(all_of(&large), one_device_pixel(1.0), work_area, smallest);
         assert_eq!(window.height, work_area.height);
         assert!(window.width <= work_area.width);
-        let fitted = Placement::fitted(canvas_size(window), all_of(&large), 1.0);
+        let fitted = Placement::fitted(canvas_size(window), all_of(&large), one_device_pixel(1.0));
         assert!((fitted.scale - 0.31).abs() < 1e-6, "(680 - 60) / 2000");
     }
 
@@ -413,7 +524,7 @@ mod tests {
         };
         let corner = point(px(100.0), px(100.0));
         assert_eq!(
-            refit_size(crop, 1.0, corner, work_area, smallest),
+            refit_size(crop, one_device_pixel(1.0), corner, work_area, smallest),
             size(px(624.0), px(360.0)),
             "the crop at 100%, as the editor would open on it"
         );
@@ -422,7 +533,14 @@ mod tests {
             ..crop
         };
         assert_eq!(
-            refit_size(wide, 1.0, point(px(500.0), px(100.0)), work_area, smallest).width,
+            refit_size(
+                wide,
+                one_device_pixel(1.0),
+                point(px(500.0), px(100.0)),
+                work_area,
+                smallest
+            )
+            .width,
             px(780.0),
             "no wider than the room to the right of the corner"
         );
@@ -432,7 +550,7 @@ mod tests {
             width: 3000.0,
             height: 2000.0,
         };
-        let refit = refit_size(whole, 1.0, corner, work_area, smallest);
+        let refit = refit_size(whole, one_device_pixel(1.0), corner, work_area, smallest);
         assert_eq!(
             refit.height,
             px(580.0),
@@ -440,7 +558,13 @@ mod tests {
         );
         assert!(refit.width <= px(1180.0));
         assert_eq!(
-            refit_size(crop, 1.0, point(px(1270.0), px(670.0)), work_area, smallest),
+            refit_size(
+                crop,
+                one_device_pixel(1.0),
+                point(px(1270.0), px(670.0)),
+                work_area,
+                smallest
+            ),
             smallest
         );
     }
@@ -450,7 +574,7 @@ mod tests {
         let image = image(1000, 600);
         let canvas = Bounds::new(point(px(0.0), px(0.0)), CANVAS);
         let area = all_of(&image);
-        let placement = Placement::fitted(CANVAS, area, 1.0);
+        let placement = Placement::fitted(CANVAS, area, one_device_pixel(1.0));
         let fit = Fit::new(canvas, &image, area, placement, 1.0);
         assert_eq!(fit.image_bounds, canvas);
     }
@@ -459,7 +583,7 @@ mod tests {
     fn actual_size_puts_one_image_pixel_on_each_device_pixel_about_the_centre() {
         let image = image(4000, 3000);
         let scale_factor = 1.5;
-        let fitted = Placement::fitted(CANVAS, all_of(&image), scale_factor);
+        let fitted = Placement::fitted(CANVAS, all_of(&image), one_device_pixel(scale_factor));
         let centre = point(CANVAS.width / 2.0, CANVAS.height / 2.0);
         let image_point = |placement: Placement| {
             let fit = Fit::new(
@@ -471,7 +595,7 @@ mod tests {
             );
             fit.image_point(centre)
         };
-        let actual = fitted.actual_size(centre, scale_factor);
+        let actual = fitted.actual_size(centre, one_device_pixel(scale_factor));
         assert!(
             (actual.scale * scale_factor - 1.0).abs() < 1e-6,
             "{} device pixels per image pixel",
@@ -513,7 +637,7 @@ mod tests {
             canvas,
             &image,
             crop,
-            Placement::fitted(CANVAS, crop, 1.0),
+            Placement::fitted(CANVAS, crop, one_device_pixel(1.0)),
             1.0,
         );
         let corner = fit.point(PointF { x: 0.0, y: 0.0 });
@@ -563,7 +687,7 @@ mod tests {
     fn the_card_backs_only_the_part_of_the_canvas_the_image_covers() {
         let area = all_of(&image(400, 200));
         let room = size(px(800.0), px(400.0));
-        let fitted = Placement::fitted(room, area, 0.5);
+        let fitted = Placement::fitted(room, area, one_device_pixel(0.5));
         assert_eq!(
             fitted.covers(room, area),
             Bounds::new(point(px(0.0), px(0.0)), room)
@@ -584,7 +708,7 @@ mod tests {
     fn zooming_keeps_the_image_pixel_under_the_pointer() {
         let image = image(400, 300);
         let canvas = Bounds::new(point(px(20.0), px(30.0)), CANVAS);
-        let placement = Placement::fitted(CANVAS, all_of(&image), 1.0);
+        let placement = Placement::fitted(CANVAS, all_of(&image), one_device_pixel(1.0));
         let pointer = point(px(612.0), px(411.0));
         let before = Fit::new(canvas, &image, all_of(&image), placement, 1.0)
             .image_point(canvas.origin + pointer);

@@ -5,16 +5,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use flickmark_core::{
-    BorderWidth, BoxHandle, Color, Command, Document, Drag, Fill, Handle, HighlightStrength,
-    History, Look, PointF, Property, RectF, RedactMode, RedactStrength, RgbaImage, Shape,
-    ShapeEntry, ShapeId, Style, TextBlock, TextMasks, Tool,
+    BorderWidth, BoxHandle, CaptureDisplaySize, Color, Command, Document, Drag, Fill, Handle,
+    HighlightStrength, History, Look, PointF, Property, RectF, RedactMode, RedactStrength,
+    RgbaImage, Shape, ShapeEntry, ShapeId, Style, TextBlock, TextMasks, Tool,
 };
 use gpui::{App, Pixels, Point, Window, point, px};
 
 use crate::canvas::Previews;
 use crate::editor_window::bench_hooks::{drag_redaction, extend_drag, show_at, start_shape_drag};
 use crate::editor_window::open_with;
-use crate::placement::{Placement, canvas_size};
+use crate::placement::{ActualScale, Placement, canvas_size};
 use crate::{Error, Log, MasksFor, hold_graphics};
 
 const WIDTH: u32 = 3840;
@@ -140,7 +140,15 @@ pub fn bench(
             let glow = glowing.elapsed();
             let canvas = canvas_size(window.viewport_size());
             Run {
-                fitted: Placement::fitted(canvas, kept, window.scale_factor()),
+                fitted: Placement::fitted(
+                    canvas,
+                    kept,
+                    ActualScale::new(
+                        CaptureDisplaySize::ActualPixels,
+                        None,
+                        window.scale_factor(),
+                    ),
+                ),
                 centre: point(canvas.width / 2.0, canvas.height / 2.0),
                 first_frame: now - start,
                 graphics,

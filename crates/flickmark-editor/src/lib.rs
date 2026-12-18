@@ -39,6 +39,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 pub use crate::bench::{BenchReport, ShapeDragTiming, bench};
 pub use crate::editor_window::{EditorWindow, Outputs, ask_save_path, open, remember_looks};
 use crate::icons::Icons;
+pub use crate::placement::follow_capture_display_size;
 use crate::restricted_platform::RestrictedPlatform;
 pub use crate::settings_window::{follow_settings_opener, open_settings};
 pub use crate::spelling::{Reply, request, use_spelling};

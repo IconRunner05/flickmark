@@ -15,7 +15,7 @@ use gpui::{
 use crate::Log;
 use crate::canvas::Previews;
 use crate::menu::RowState;
-use crate::placement::{Fit, Placement};
+use crate::placement::{ActualScale, Fit, Placement};
 use crate::theme::{CORNER, ControlFill, Theme, filled, panel};
 use crate::tooltip::with_tooltip;
 
@@ -55,14 +55,14 @@ pub(crate) enum PanelInput {
 pub(crate) type OnPanelInput = Rc<dyn Fn(PanelInput, &mut Window, &mut App)>;
 
 /// What the canvas shows: the `area` of the image it can show (the whole image or its crop),
-/// the part of it in view at `placement` on a canvas of `room`, and the display's
-/// `scale_factor`.
+/// the part of it in view at `placement` on a canvas of `room`, and the DIPs one image pixel
+/// takes at 100%, `actual_scale`.
 #[derive(Clone, Copy)]
 pub(crate) struct Viewport {
     pub area: RectF,
     pub placement: Placement,
     pub room: Size<Pixels>,
-    pub scale_factor: f32,
+    pub actual_scale: ActualScale,
 }
 
 impl Viewport {
@@ -90,20 +90,20 @@ impl Viewport {
     /// Whether fitting would show the area at actual size, so Fit and Actual size zoom to the
     /// same scale.
     pub(crate) fn fit_is_actual_size(&self) -> bool {
-        let fitted = Placement::fitted(self.room, self.area, self.scale_factor);
-        fitted.scale.to_bits() == (1.0 / self.scale_factor).to_bits()
+        let fitted = Placement::fitted(self.room, self.area, self.actual_scale);
+        fitted.scale.to_bits() == self.actual_scale.dips_per_pixel().to_bits()
     }
 
     /// Whether the zoom panel and scrollbars show: unless the view is fitted and fitting shows
     /// the area at actual size, so a capture shrunk to fit the window says it is not at 100%.
     pub(crate) fn shows_zoom_controls(&self) -> bool {
-        let fitted = Placement::fitted(self.room, self.area, self.scale_factor);
+        let fitted = Placement::fitted(self.room, self.area, self.actual_scale);
         self.placement != fitted || !self.fit_is_actual_size()
     }
 
-    /// The zoom as the panel shows it: 100 is one image pixel on each device pixel.
+    /// The zoom as the panel shows it: 100 is `actual_scale`.
     fn percent(&self) -> f32 {
-        (self.placement.scale * self.scale_factor * 100.0).round()
+        (self.placement.scale / self.actual_scale.dips_per_pixel() * 100.0).round()
     }
 }
 
@@ -431,6 +431,7 @@ fn listen_for_drag(
 
 #[cfg(test)]
 mod tests {
+    use flickmark_core::CaptureDisplaySize;
     use gpui::{WindowAppearance, point, px, size};
 
     use super::*;
@@ -452,7 +453,7 @@ mod tests {
 
     #[test]
     fn fit_is_actual_size_only_while_the_area_fits_at_one_image_pixel_per_device_pixel() {
-        let viewport = |width, height, scale_factor| Viewport {
+        let viewport = |width, height, scale_factor: f32| Viewport {
             area: RectF {
                 x: 0.0,
                 y: 0.0,
@@ -464,7 +465,7 @@ mod tests {
                 scale: 2.0,
             },
             room: ROOM,
-            scale_factor,
+            actual_scale: ActualScale::new(CaptureDisplaySize::ActualPixels, None, scale_factor),
         };
         assert!(viewport(800.0, 600.0, 1.0).fit_is_actual_size());
         assert!(viewport(320.0, 240.0, 1.0).fit_is_actual_size());
@@ -485,9 +486,13 @@ mod tests {
             };
             Viewport {
                 area,
-                placement: Placement::fitted(ROOM, area, 1.0),
+                placement: Placement::fitted(
+                    ROOM,
+                    area,
+                    ActualScale::new(CaptureDisplaySize::ActualPixels, None, 1.0),
+                ),
                 room: ROOM,
-                scale_factor: 1.0,
+                actual_scale: ActualScale::new(CaptureDisplaySize::ActualPixels, None, 1.0),
             }
         };
         assert!(!fitted(320.0, 240.0).shows_zoom_controls());
@@ -508,7 +513,7 @@ mod tests {
                 scale: 1.0,
             },
             room: ROOM,
-            scale_factor: 1.0,
+            actual_scale: ActualScale::new(CaptureDisplaySize::ActualPixels, None, 1.0),
         }
     }
 
