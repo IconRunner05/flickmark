@@ -13,6 +13,7 @@ mod placement;
 mod restricted_platform;
 mod settings_window;
 mod shape_menu;
+mod spelling;
 mod strip;
 mod text;
 mod text_box;
@@ -39,6 +40,7 @@ pub use crate::editor_window::{EditorWindow, Outputs, ask_save_path, open, remem
 use crate::icons::Icons;
 use crate::restricted_platform::RestrictedPlatform;
 pub use crate::settings_window::{follow_settings_opener, open_settings};
+pub use crate::spelling::{Reply, use_spelling};
 #[cfg(feature = "drift-test")]
 pub use crate::text::em_widths;
 pub use crate::theme::{WindowSurface, follow_window_surface};

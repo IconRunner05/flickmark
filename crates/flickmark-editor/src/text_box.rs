@@ -1,9 +1,9 @@
 use std::ops::Range;
 
 use flickmark_core::{
-    BoxPress, Color, Command, LineMove, LinePosition, LineStep, Look, Looks, PointF, Property,
-    PropertyError, TextBlock, TextBlockError, TextEdit, TextEditError, TextKey, TextOrigin, Tool,
-    commit_text, hits,
+    BoxPress, Color, Command, Flagged, IgnoredWords, LineMove, LinePosition, LineStep, Look, Looks,
+    Misspelling, PointF, Property, PropertyError, TextBlock, TextBlockError, TextEdit,
+    TextEditError, TextKey, TextOrigin, Tool, commit_text, hits,
 };
 use gpui::{
     App, BorderStyle, Bounds, ClipboardItem, Pixels, Point, Rgba, UTF16Selection, Window, fill,
@@ -32,12 +32,13 @@ pub(crate) fn paint_outline(block: &TextBlock, fit: &Fit, accent: Rgba, window: 
     ));
 }
 
-/// The text box being typed into: the shape it will become, and its text, caret and
-/// composition.
+/// The text box being typed into: the shape it will become, its text, caret and composition,
+/// and the words flagged in it.
 #[derive(Clone)]
 pub(crate) struct TextBox {
     origin: TextOrigin,
     edit: TextEdit,
+    flagged: Flagged,
 }
 
 impl TextBox {
@@ -57,6 +58,7 @@ impl TextBox {
         Ok(Self {
             origin,
             edit: TextEdit::new(text),
+            flagged: Flagged::default(),
         })
     }
 
@@ -66,6 +68,23 @@ impl TextBox {
 
     pub(crate) fn edit_mut(&mut self) -> &mut TextEdit {
         &mut self.edit
+    }
+
+    /// The text to send to the spell checker, with its revision, if it changed since it was last
+    /// sent and no composition is marked.
+    pub(crate) fn spelling_request(&mut self) -> Option<(u64, String)> {
+        let revision = self.flagged.ask(&self.edit)?;
+        Some((revision, self.edit.text().to_owned()))
+    }
+
+    /// Takes what the spell checker `found` in the text at `revision`, as [`Flagged::answer`] does.
+    pub(crate) fn checked(
+        &mut self,
+        revision: u64,
+        found: Vec<Misspelling>,
+        ignored: &IgnoredWords,
+    ) {
+        self.flagged.answer(revision, found, &self.edit, ignored);
     }
 
     /// Applies `change`, keeping the result only if GPUI can measure it.

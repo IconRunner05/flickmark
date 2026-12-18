@@ -1,5 +1,6 @@
 mod card;
 mod input;
+mod spelling;
 mod text_input;
 
 use std::num::NonZeroIsize;
@@ -173,9 +174,12 @@ struct EditorView {
     outputs: Option<Outputs>,
     /// The Save As dialog while it is open.
     save_as: Option<Task<()>>,
+    /// Waits for the spell checker's answer about the open box's text.
+    spell_check: Option<Task<()>>,
     focus: FocusHandle,
     _appearance: Subscription,
     _activation: Subscription,
+    _spelling: Subscription,
 }
 
 impl EditorView {
@@ -199,6 +203,8 @@ impl EditorView {
                 cx.notify();
             }
         });
+        // Every input path ends in a notify, so this sees each change to the open box.
+        let spelling = cx.observe_self(Self::check_spelling);
         let looks = remembered_looks(cx);
         let document = document.with_dim(looks.look(Tool::Spotlight).dim());
         let sized_for = document.kept_area();
@@ -232,9 +238,11 @@ impl EditorView {
             notice: None,
             outputs,
             save_as: None,
+            spell_check: None,
             focus,
             _appearance: appearance,
             _activation: activation,
+            _spelling: spelling,
         }
     }
 
