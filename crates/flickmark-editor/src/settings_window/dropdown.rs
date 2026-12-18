@@ -1,5 +1,5 @@
 use flickmark_core::thumbnail_layout::ThumbnailStay;
-use flickmark_core::{AfterCapture, SaveFormat, Settings, ToolbarPosition};
+use flickmark_core::{AfterCapture, CaptureDisplaySize, SaveFormat, Settings, ToolbarPosition};
 use gpui::{
     Anchor, AnyElement, App, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
     Pixels, Role, StatefulInteractiveElement, Styled, Window, anchored, deferred, div, px, svg,
@@ -16,6 +16,7 @@ pub(super) enum Dropdown {
     AfterCapture,
     ToolbarPosition,
     Thumbnail,
+    CaptureDisplaySize,
     Format,
 }
 
@@ -26,14 +27,16 @@ pub(super) enum Choice {
     ToolbarPosition(ToolbarPosition),
     /// `None` turns the thumbnail off.
     Thumbnail(Option<ThumbnailStay>),
+    CaptureDisplaySize(CaptureDisplaySize),
     Format(SaveFormat),
 }
 
 impl Dropdown {
-    pub(super) const ALL: [Self; 4] = [
+    pub(super) const ALL: [Self; 5] = [
         Self::AfterCapture,
         Self::ToolbarPosition,
         Self::Thumbnail,
+        Self::CaptureDisplaySize,
         Self::Format,
     ];
 
@@ -42,6 +45,7 @@ impl Dropdown {
             Self::AfterCapture => "After capture",
             Self::ToolbarPosition => "Toolbar position",
             Self::Thumbnail => "Thumbnail",
+            Self::CaptureDisplaySize => "Show captures at",
             Self::Format => "Format",
         }
     }
@@ -66,6 +70,12 @@ impl Dropdown {
                         .map(|stay| Choice::Thumbnail(Some(stay))),
                 )
                 .collect(),
+            Self::CaptureDisplaySize => [
+                CaptureDisplaySize::OnScreen,
+                CaptureDisplaySize::ActualPixels,
+            ]
+            .map(Choice::CaptureDisplaySize)
+            .into(),
             Self::Format => [SaveFormat::Png, SaveFormat::Jpg, SaveFormat::Bmp]
                 .map(Choice::Format)
                 .into(),
@@ -80,6 +90,7 @@ impl Dropdown {
             Self::Thumbnail => {
                 Choice::Thumbnail(settings.show_thumbnail.then_some(settings.thumbnail_stay))
             }
+            Self::CaptureDisplaySize => Choice::CaptureDisplaySize(settings.capture_display_size),
             Self::Format => Choice::Format(settings.save_format),
         }
     }
@@ -95,6 +106,12 @@ impl Choice {
             Self::ToolbarPosition(ToolbarPosition::Top) => "Top".to_owned(),
             Self::Thumbnail(None) => "Off".to_owned(),
             Self::Thumbnail(Some(stay)) => stay.name(),
+            Self::CaptureDisplaySize(CaptureDisplaySize::OnScreen) => {
+                "Their size on screen".to_owned()
+            }
+            Self::CaptureDisplaySize(CaptureDisplaySize::ActualPixels) => {
+                "Actual pixels".to_owned()
+            }
             Self::Format(format) => format.name().to_owned(),
         }
     }
@@ -108,6 +125,7 @@ impl Choice {
                 settings.show_thumbnail = true;
                 settings.thumbnail_stay = stay;
             }
+            Self::CaptureDisplaySize(size) => settings.capture_display_size = size,
             Self::Format(format) => settings.save_format = format,
         }
     }
@@ -185,6 +203,10 @@ impl SettingsView {
                     view.update(cx, |view, cx| {
                         if let Some(choice) = picked.map(|index| choices[index]) {
                             view.edit(|settings| choice.set(settings));
+                            // Open editors show the new size on their next frame.
+                            if let Choice::CaptureDisplaySize(_) = choice {
+                                cx.refresh_windows();
+                            }
                         }
                         view.set_open(dropdown, false, window, cx);
                     })
@@ -237,4 +259,24 @@ pub(super) fn menu_rows(choices: &[Choice], current: Choice) -> Vec<MenuRow> {
             },
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn show_captures_at_offers_their_size_on_screen_and_actual_pixels_and_sets_each() {
+        let mut settings = Settings::default();
+        let dropdown = Dropdown::CaptureDisplaySize;
+        assert_eq!(dropdown.current(&settings).name(), "Their size on screen");
+        let choices = dropdown.choices(&settings);
+        let names: Vec<String> = choices.iter().map(|choice| choice.name()).collect();
+        assert_eq!(names, ["Their size on screen", "Actual pixels"]);
+        for choice in choices.into_iter().rev() {
+            choice.set(&mut settings);
+            assert_eq!(dropdown.current(&settings), choice);
+        }
+        assert_eq!(settings.capture_display_size, CaptureDisplaySize::OnScreen);
+    }
 }

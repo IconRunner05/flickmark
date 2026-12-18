@@ -249,6 +249,7 @@ impl Render for SettingsView {
                 self.dropdown_row(Dropdown::AfterCapture, &settings, theme, cx),
                 self.dropdown_row(Dropdown::ToolbarPosition, &settings, theme, cx),
                 self.dropdown_row(Dropdown::Thumbnail, &settings, theme, cx),
+                self.dropdown_row(Dropdown::CaptureDisplaySize, &settings, theme, cx),
                 self.start_with_windows_row(theme, cx),
             ],
         );
