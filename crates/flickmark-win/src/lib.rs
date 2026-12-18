@@ -19,6 +19,7 @@ pub mod save;
 mod selection;
 pub mod settings_file;
 mod size_pill;
+pub mod spelling;
 pub mod startup;
 pub mod text;
 pub mod thumbnail;
@@ -215,6 +216,8 @@ pub enum Error {
     Text(#[source] windows::core::Error),
     #[error("a glyph mask has an impossible size")]
     TextMaskShape(#[from] flickmark_core::GlyphMaskError),
+    #[error("Windows' spell checker failed")]
+    Spelling(#[source] windows::core::Error),
 }
 
 #[cfg(test)]

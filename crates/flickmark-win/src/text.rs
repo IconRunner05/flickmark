@@ -348,7 +348,7 @@ pub fn em_widths(texts: &[&str]) -> Result<Vec<f32>, Error> {
         .collect()
 }
 
-fn user_locale() -> windows::core::Result<HSTRING> {
+pub(crate) fn user_locale() -> windows::core::Result<HSTRING> {
     let mut name = [0; LOCALE_NAME_MAX_LENGTH as usize];
     // SAFETY: the buffer is writable and as long as the call is told.
     let length = unsafe { GetUserDefaultLocaleName(&mut name) };
