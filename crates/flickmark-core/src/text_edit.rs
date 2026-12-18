@@ -27,6 +27,7 @@ pub struct TextEdit {
     marked: Option<Range<usize>>,
     /// A press placed the caret and the button is still down.
     selecting: bool,
+    revision: u64,
 }
 
 /// A place in the text as the editor's layout counts it: the line, from 0, and the byte within
@@ -68,6 +69,7 @@ impl TextEdit {
             head: end,
             marked: None,
             selecting: false,
+            revision: 0,
         }
     }
 
@@ -75,6 +77,13 @@ impl TextEdit {
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// A count that moves on with every change to the text, composition included, and stays
+    /// put when only the caret or selection moves.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// The selected range, empty at the caret.
@@ -335,8 +344,8 @@ impl TextEdit {
 
     fn remove_selection(&mut self) {
         let selection = self.selection();
-        let bytes = byte_at(&self.text, selection.start)..byte_at(&self.text, selection.end);
-        self.text.replace_range(bytes, "");
+        self.splice(Some(selection.clone()), "")
+            .expect("removing text never makes it longer than the box holds");
         self.anchor = selection.start;
         self.head = selection.start;
         self.marked = None;
@@ -355,6 +364,7 @@ impl TextEdit {
         }
         let bytes = byte_at(&self.text, range.start)..byte_at(&self.text, range.end);
         self.text.replace_range(bytes, &new);
+        self.revision += 1;
         Ok(range.start + added)
     }
 
@@ -1016,5 +1026,42 @@ mod tests {
         edit.release();
         edit.drag_to(0);
         assert_eq!(edit.selection(), 1..4);
+    }
+
+    #[test]
+    fn the_revision_moves_on_with_every_text_change_and_not_with_caret_or_selection_moves() {
+        let mut edit = TextEdit::new("one two".into());
+        let mut seen = vec![edit.revision()];
+        let mut changed = |edit: &TextEdit| {
+            assert!(!seen.contains(&edit.revision()), "{:?}", edit.text());
+            seen.push(edit.revision());
+        };
+        edit.replace(None, "!").unwrap();
+        changed(&edit);
+        edit.replace_and_mark(None, "ni", None).unwrap();
+        changed(&edit);
+        edit.replace(None, "\u{4F60}").unwrap();
+        changed(&edit);
+        edit.delete_backward();
+        changed(&edit);
+        edit.move_caret(CaretMove::LineStart, false);
+        edit.delete_forward();
+        changed(&edit);
+        edit.select_all();
+        edit.cut().unwrap();
+        changed(&edit);
+        edit.measured(&existing("x"), |_| 1.0, |edit| edit.replace(None, "abc"))
+            .unwrap();
+        changed(&edit);
+
+        let before = edit.revision();
+        edit.move_caret(CaretMove::Left, true);
+        edit.move_to(0, false);
+        edit.select_all();
+        edit.place_caret(1);
+        edit.drag_to(2);
+        edit.release();
+        edit.unmark();
+        assert_eq!(edit.revision(), before);
     }
 }
