@@ -322,6 +322,7 @@ jobs:
           cargo build --release --locked -p flickmark-fieldtest -p flickmark-app
           cargo test --release --locked -p flickmark-win --lib --no-run
           cargo test --release --locked -p flickmark-app --test caption_fit --no-run
+          cargo test --release --locked -p flickmark-app --test window_fits_content --no-run
 
       - name: Draw the loupe at 100%, 150% and 200%
         shell: bash
@@ -378,6 +379,8 @@ jobs:
             # At the least width no caption-row control clips or overlaps another.
             if [ "$scale" = "2 144" ]; then
               cargo test --release --locked -p flickmark-app --test caption_fit || status=1
+              # An editor that knows no monitor still opens at its content's size above 100%.
+              FLICKMARK_EDITOR_ON=none cargo test --release --locked -p flickmark-app --test window_fits_content || status=1
             fi
           done
           start
@@ -436,3 +439,11 @@ jobs:
           $fieldtest --set-monitor-scale "$second" 120
           $fieldtest --monitors 2
 
+      - name: An editor on a monitor at another scale than the primary's opens at its content's size
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          centre=$(target/x86_64-pc-windows-msvc/release/flickmark-fieldtest.exe --monitors 2 |
+            awk '$3 != "0,0" { split($2, size, "x"); split($3, origin, ","); print origin[1] + int(size[1] / 2) "," origin[2] + int(size[2] / 2) }')
+          echo "the second monitor's centre: $centre"
+          FLICKMARK_EDITOR_ON=$centre cargo test --release --locked -p flickmark-app --test window_fits_content
