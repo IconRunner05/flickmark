@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use flickmark_core::{
-    Applied, HotkeyAction, OptionsEntry, OptionsItem, Picked, Settings, SettingsSaveError,
-    StartupEntryError, options_menu, run_command, starts,
+    Applied, HotkeyAction, IgnoredWords, Looks, OptionsEntry, OptionsItem, Picked, Settings,
+    SettingsSaveError, StartupEntryError, options_menu, run_command, starts,
 };
 use flickmark_win::settings_file::{settings_location, write_settings};
 use flickmark_win::startup::{self, ExePathError, remove_run_value, run_value, set_run_value};
@@ -124,25 +124,55 @@ pub(super) fn apply_option(
 /// logged each time and shown once.
 pub(super) fn remember_looks(cx: &mut flickmark_editor::App, session: &Rc<Session>) {
     let looks = session.settings.borrow().looks.clone();
+    let kept = kept_in_settings(
+        session,
+        |looks: &Looks, settings| Settings {
+            looks: looks.clone(),
+            ..settings
+        },
+        "looks_not_saved",
+        "Your tool looks could not be saved",
+    );
+    flickmark_editor::remember_looks(cx, looks, kept);
+}
+
+/// Keeps each new list of ignored words an editor hands over in the settings in force and the
+/// settings file. A failed write is logged each time and shown once.
+pub(super) fn remember_ignored_words(
+    session: &Rc<Session>,
+) -> impl Fn(&IgnoredWords, &mut flickmark_editor::App) + 'static {
+    kept_in_settings(
+        session,
+        |words: &IgnoredWords, settings| Settings {
+            ignored_words: words.clone(),
+            ..settings
+        },
+        "ignored_words_not_saved",
+        "The words you chose to ignore could not be saved",
+    )
+}
+
+/// Keeps each value an editor hands over, put into the settings in force by `put`, in them and
+/// the settings file. A failed write is logged each time as `failed` and shown once as `warning`.
+fn kept_in_settings<T: 'static>(
+    session: &Rc<Session>,
+    put: fn(&T, Settings) -> Settings,
+    failed: &'static str,
+    warning: &'static str,
+) -> impl Fn(&T, &mut flickmark_editor::App) + 'static {
     let session = Rc::clone(session);
     let shown = Cell::new(false);
-    flickmark_editor::remember_looks(cx, looks, move |looks, _| {
-        let changed = Settings {
-            looks: looks.clone(),
-            ..session.settings.borrow().clone()
-        };
+    move |value, _| {
+        let changed = put(value, session.settings.borrow().clone());
         let Err(error) = apply_settings(&session, changed).saved else {
             return;
         };
         if shown.replace(true) {
-            session.log_failure("settings", "looks_not_saved", &error);
+            session.log_failure("settings", failed, &error);
         } else {
-            session.warn(Warning::Failed(
-                "Your tool looks could not be saved",
-                &error,
-            ));
+            session.warn(Warning::Failed(warning, &error));
         }
-    });
+    }
 }
 
 /// Moves each changed hotkey, keeps the old key of one another program holds,

@@ -37,6 +37,7 @@ mod editor;
 mod memory;
 mod panel;
 mod settings_window;
+mod spelling;
 mod thumbnail;
 
 use capture::{Handoff, Shot, capture};
@@ -44,6 +45,7 @@ use delivery::{save_as_start, save_to};
 use editor::open_editor;
 use memory::IDLE_SAMPLE;
 use settings_window::{open_settings, remember_looks};
+use spelling::use_spelling;
 
 fn main() {
     let entered = since_start();
@@ -172,6 +174,7 @@ fn started(
     log_opened: Option<Result<Counted, LogError>>,
 ) {
     remember_looks(cx, &session);
+    use_spelling(cx, &session);
     let reader = Rc::clone(&session);
     flickmark_editor::follow_window_surface(cx, move || window_surface(&reader));
     // Read once; unread, tooltips keep GPUI's delay.
@@ -249,12 +252,6 @@ fn started(
             idle.idle_use(start);
         })
         .detach();
-    }
-    if session.log.borrow().is_some() {
-        let sampling = Rc::clone(&session);
-        flickmark_editor::on_graphics_released(cx, move |cx| {
-            Rc::clone(&sampling).sample_graphics_released(cx);
-        });
     }
     cx.on_app_quit(move |_| {
         match session.tray.borrow().remove_icon() {
@@ -678,9 +675,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_warn_is_logged_with_its_os_code_and_no_part_of_a_folder_it_names() {
-        let folder = std::env::temp_dir().join(format!("flickmark-warn-{}", std::process::id()));
+    /// A session with default settings that logs to a folder of its own, named for `test`.
+    pub(crate) fn logging_session(test: &str) -> (Rc<Session>, PathBuf) {
+        let folder = std::env::temp_dir().join(format!("flickmark-{test}-{}", std::process::id()));
         let log = Log::open(&folder.join("settings.toml")).expect("the log opens");
         let tray = Tray::create(&[], |_| {}).expect("the tray");
         let session = Session::new(
@@ -689,6 +686,24 @@ mod tests {
             tray,
             Rc::new(RefCell::new(Some(log))),
         );
+        (Rc::new(session), folder)
+    }
+
+    /// The events `session` logged to `folder`, without their times, once it is dropped; the
+    /// folder is removed.
+    pub(crate) fn events_logged(session: Rc<Session>, folder: &Path) -> Vec<String> {
+        drop(session);
+        let written = std::fs::read_to_string(folder.join("flickmark.log")).expect("the log reads");
+        std::fs::remove_dir_all(folder).expect("the test folder is removed");
+        written
+            .lines()
+            .filter_map(|line| line.split_once(' ').map(|(_, event)| event.to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn a_warn_is_logged_with_its_os_code_and_no_part_of_a_folder_it_names() {
+        let (session, folder) = logging_session("warn");
         let named = PathBuf::from(r"C:\Users\Someone Named\Pictures\Screenshots");
         session.warn(Warning::Refused(&DeliveryError::NotWritten {
             folder: named,
@@ -698,15 +713,8 @@ mod tests {
             "The pointer could not be drawn into the capture",
             &denied,
         ));
-        drop(session);
-        let written = std::fs::read_to_string(folder.join("flickmark.log")).expect("the log reads");
-        std::fs::remove_dir_all(&folder).expect("the test folder is removed");
-        let warns: Vec<_> = written
-            .lines()
-            .filter_map(|line| line.split_once(' ').map(|(_, event)| event))
-            .collect();
         assert_eq!(
-            warns,
+            events_logged(session, &folder),
             [
                 "warn refused NotWritten",
                 "warn The pointer could not be drawn into the capture os 0x5",
