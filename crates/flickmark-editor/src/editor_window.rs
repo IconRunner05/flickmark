@@ -1,27 +1,26 @@
+#[cfg(feature = "field-test")]
+pub(crate) mod bench_hooks;
 mod card;
+mod delivery;
 mod input;
+mod opening;
 mod spelling;
 mod text_input;
 
 use std::cell::Cell;
-use std::num::NonZeroIsize;
-use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
 
 use flickmark_core::{
-    CaptureDisplaySize, Color, ColorValue, Command, CommandError, CopiedShape, Cropping, Delivered,
-    DeliveryError, Document, Drag, History, KeyAction, LineDraft, Looks, Monitor, Output, PointF,
-    Property, PropertyError, RectF, Restack, RgbaImage, Shape, ShapeId, TextBlockError,
-    TextEditError, TextMasks, TextOrigin, Tool, delivery_notice, save_as_notice,
+    CaptureDisplaySize, Color, ColorValue, Command, CommandError, CopiedShape, Cropping, Document,
+    Drag, History, KeyAction, LineDraft, Looks, PointF, Property, PropertyError, RectF, Restack,
+    Shape, ShapeId, TextBlockError, TextEditError, TextOrigin, Tool,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, AppContext, Axis, Bounds, Context, FocusHandle, Global, InteractiveElement,
-    IntoElement, KeyUpEvent, ParentElement, Pixels, Point, Render, RenderImage, Rgba, Role,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, px, size,
+    AnyElement, App, Axis, Context, FocusHandle, Global, InteractiveElement, IntoElement,
+    KeyUpEvent, ParentElement, Pixels, Point, Render, RenderImage, Rgba, Role, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window, div, px, size,
 };
 
 use self::card::image_card;
@@ -29,23 +28,26 @@ use crate::canvas::{OnPointer, Overlay, PaintOver, Previews, document_canvas, re
 use crate::caption::{CaptionRow, min_width};
 use crate::frost::Frost;
 use crate::menu::MenuRow;
-use crate::placement::{
-    ActualScale, Fit, MIN_HEIGHT, Placement, capture_display_size, opening_size, refit_size,
-};
+use crate::placement::{Fit, MIN_HEIGHT, Placement, capture_display_size, refit_size};
 use crate::settings_window::settings_opener;
 use crate::shape_menu::ShapeMenu;
 use crate::spell_menu::SpellMenu;
 use crate::strip::{StripGroup, crop_strip, property_strip};
-use crate::text::{line_width, register_inter};
+use crate::text::line_width;
 use crate::text_box::{TextBox, paint_outline};
-use crate::theme::{CORNER, Theme, WindowSurface, window_surface};
+use crate::theme::{CORNER, Theme, WindowSurface};
 use crate::tools::{
     Replay, ToolbarMenu, ToolbarMenus, actions, group_rows, more_rows, show_tool, shown_tools,
     toolbar,
 };
 use crate::tooltip::hover_time;
-use crate::{Error, Log, MasksFor, open_window};
+use crate::{Log, MasksFor};
 use text_input::{paint_text_box, take_text_input};
+
+pub use delivery::{Outputs, ask_save_path};
+#[cfg(feature = "field-test")]
+pub(crate) use opening::open_with;
+pub use opening::{EditorWindow, open};
 
 /// The looks each new editor starts with, and who is told when an editor's strip changes them.
 struct RememberedLooks {
@@ -81,34 +83,6 @@ fn looks_changed(looks: &Looks, cx: &mut App) {
     remembered.looks = looks.clone();
     let on_changed = Rc::clone(&remembered.on_changed);
     on_changed(looks, cx);
-}
-
-type Deliver = Box<dyn Fn(Output, &Document) -> Result<Delivered, DeliveryError>>;
-type SaveTo = Box<dyn Fn(&Path, &Document) -> Result<Delivered, DeliveryError>>;
-
-/// Where Copy, Save and Save As send the edited screenshot, from the app.
-pub struct Outputs {
-    deliver: Deliver,
-    save_as_start: Box<dyn Fn() -> Result<(PathBuf, String), DeliveryError>>,
-    save_to: SaveTo,
-}
-
-impl Outputs {
-    /// Ctrl+C and Ctrl+S hand the document to `deliver` and show what it reports.
-    /// Ctrl+Shift+S opens the save dialog on the folder and file name `save_as_start` gives at
-    /// that moment, or shows why it cannot, and hands the document and the confirmed path to
-    /// `save_to`.
-    pub fn new(
-        deliver: impl Fn(Output, &Document) -> Result<Delivered, DeliveryError> + 'static,
-        save_as_start: impl Fn() -> Result<(PathBuf, String), DeliveryError> + 'static,
-        save_to: impl Fn(&Path, &Document) -> Result<Delivered, DeliveryError> + 'static,
-    ) -> Self {
-        Self {
-            deliver: Box::new(deliver),
-            save_as_start: Box::new(save_as_start),
-            save_to: Box::new(save_to),
-        }
-    }
 }
 
 /// What a press held on the zoom controls moves.
@@ -358,52 +332,6 @@ impl EditorView {
             Ok(Some(command)) => self.apply(command),
             Ok(None) => {}
             Err(error) => self.notice = Some(text_refusal(&error).into()),
-        }
-    }
-
-    fn deliver(&mut self, output: Output) {
-        if let Some(outputs) = &self.outputs {
-            let delivered = (outputs.deliver)(output, &self.document);
-            self.notice = Some(delivery_notice(&delivered).into());
-        }
-    }
-
-    /// The dialog runs after this key's dispatch, as GPUI's own task, so it never
-    /// re-enters GPUI from inside an event.
-    fn save_as(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(outputs) = &self.outputs else {
-            return;
-        };
-        let (folder, name) = match (outputs.save_as_start)() {
-            Ok(start) => start,
-            Err(error) => {
-                self.notice = Some(delivery_notice(&Err(error)).into());
-                return;
-            }
-        };
-        let log = Rc::clone(&self.log);
-        let closed = Rc::clone(&self.log);
-        let dialog = ask_save_path(cx, &folder, &name, move |event| log(event));
-        self.save_as = Some(cx.spawn_in(window, async move |view, cx| {
-            let chosen = dialog.await;
-            if view
-                .update(cx, |view, cx| view.save_to(chosen, cx))
-                .is_err()
-            {
-                closed("save_as window_closed");
-            }
-        }));
-    }
-
-    fn save_to(&mut self, chosen: Option<Result<PathBuf, DeliveryError>>, cx: &mut Context<Self>) {
-        self.save_as = None;
-        let Some(outputs) = &self.outputs else {
-            return;
-        };
-        let document = &self.document;
-        if let Some(notice) = save_as_notice(chosen, |path| (outputs.save_to)(path, document)) {
-            self.notice = Some(notice.into());
-            cx.notify();
         }
     }
 
@@ -805,279 +733,4 @@ impl Render for EditorView {
                 })
             }))
     }
-}
-
-/// Opens the Save As dialog on `folder`, offering `name`. The answer is the path the
-/// user confirmed, [`DeliveryError::NoSaveDialog`] if the dialog failed, or `None` for a cancel.
-/// Why it failed goes to `log`.
-pub fn ask_save_path<L: Fn(&'static str) + 'static>(
-    cx: &App,
-    folder: &Path,
-    name: &str,
-    log: L,
-) -> impl Future<Output = Option<Result<PathBuf, DeliveryError>>> + use<L> {
-    let dialog = cx.prompt_for_new_path(folder, Some(name));
-    async move {
-        match dialog.await {
-            Ok(Ok(chosen)) => chosen.map(Ok),
-            Ok(Err(_)) => {
-                log("save_dialog not_opened");
-                Some(Err(DeliveryError::NoSaveDialog))
-            }
-            Err(_) => {
-                log("save_dialog no_answer");
-                Some(Err(DeliveryError::NoSaveDialog))
-            }
-        }
-    }
-}
-
-/// An open editor window. Dropping it leaves the window open; [`EditorWindow::close`] closes it.
-pub struct EditorWindow {
-    window: WindowHandle<EditorView>,
-    win32: NonZeroIsize,
-}
-
-/// Opens an editor window on `capture`, with no shapes yet, sized round it and centred
-/// on `monitor`, the one it came from, or on the primary display for `None`. Copy, Save
-/// and Save As go to `outputs`. `on_first_frame` gets the moment the frame after the window's
-/// first draw begins, as the bench times it.
-/// What fails out of sight, such as a redaction preview, goes to `log`.
-///
-/// # Errors
-///
-/// [`Error::WindowOpen`] if the platform cannot create the window.
-pub fn open(
-    cx: &mut App,
-    capture: RgbaImage,
-    monitor: Option<Monitor>,
-    outputs: Outputs,
-    masks: impl Fn(&Document) -> Option<TextMasks> + 'static,
-    on_first_frame: impl FnOnce(Instant) + 'static,
-    log: impl Fn(&'static str) + 'static,
-) -> Result<EditorWindow, Error> {
-    let document = Document::new(Arc::new(capture));
-    open_with(
-        cx,
-        document,
-        monitor,
-        Some(outputs),
-        Rc::new(masks),
-        Rc::new(log),
-        move |window, _| {
-            window.on_next_frame(move |_, _| on_first_frame(Instant::now()));
-        },
-    )
-}
-
-/// [`open`], running `on_open` on the new window before its first frame. `on_open` runs only
-/// when the window opens, and then exactly once.
-pub(crate) fn open_with(
-    cx: &mut App,
-    document: Document,
-    monitor: Option<Monitor>,
-    outputs: Option<Outputs>,
-    masks: MasksFor,
-    log: Log,
-    on_open: impl FnOnce(&mut Window, &mut App),
-) -> Result<EditorWindow, Error> {
-    register_inter(cx)?;
-    let surface = window_surface(cx);
-    let options = window_options(cx, document.kept_area(), monitor, surface);
-    let (window, win32) = open_window(cx, options, |window, cx| {
-        on_open(window, cx);
-        cx.new(|cx| {
-            EditorView::new(
-                document,
-                monitor.map(|monitor| monitor.scale),
-                outputs,
-                masks,
-                log,
-                surface,
-                window,
-                cx,
-            )
-        })
-    })?;
-    Ok(EditorWindow { window, win32 })
-}
-
-#[cfg(feature = "field-test")]
-pub(crate) mod bench_hooks {
-    use flickmark_core::{Command, Drag, PointF, ShapeEntry, ShapeId, Tool};
-    use gpui::{App, Entity, Window, point, px};
-
-    use super::EditorView;
-    use crate::canvas::Pointer;
-    use crate::placement::Placement;
-
-    /// For the bench: draws the editor in `window` at `placement`, where a pan or zoom would
-    /// leave it, or fitted for `None`.
-    pub(crate) fn show_at(window: &Window, cx: &mut App, placement: Option<Placement>) {
-        bench_view(window).update(cx, |view, cx| {
-            view.placement = placement;
-            cx.notify();
-        });
-    }
-
-    /// For the bench: the redaction tool dragged in `window` as the pointer drives it, pressed at
-    /// `from` the first time and moved to `to`, in image pixels, with the image at `placement`.
-    pub(crate) fn drag_redaction(
-        window: &mut Window,
-        cx: &mut App,
-        from: PointF,
-        to: PointF,
-        placement: Placement,
-    ) {
-        let position = point(px(0.0), px(0.0));
-        bench_view(window).update(cx, |view, cx| {
-            if view.drag.is_none() {
-                view.tool = Tool::Redact;
-                let press = Pointer::Press {
-                    at: from,
-                    reach: 0.0,
-                    position,
-                    placement,
-                    double_click: false,
-                    ctrl: false,
-                };
-                view.pointer(press, window, cx);
-            }
-        });
-        extend_drag(window, cx, to);
-    }
-
-    /// For the bench: drops the drag under way and the shape `previous`, adds `shape` on top of
-    /// the document and starts the drag `grip` makes of it. Returns the added shape's id.
-    pub(crate) fn start_shape_drag(
-        window: &mut Window,
-        cx: &mut App,
-        previous: Option<ShapeId>,
-        shape: Command,
-        grip: impl FnOnce(ShapeEntry) -> Drag,
-    ) -> ShapeId {
-        bench_view(window).update(cx, |view, cx| {
-            view.drag = None;
-            if let Some(id) = previous {
-                view.apply(Command::Remove(id));
-            }
-            view.apply(shape);
-            let entry = view
-                .document
-                .shapes()
-                .last()
-                .expect("the shape was just added")
-                .clone();
-            let id = entry.id;
-            view.drag = Some(grip(entry));
-            cx.notify();
-            id
-        })
-    }
-
-    /// For the bench: the pointer of the drag under way moved to `to`, in image pixels.
-    pub(crate) fn extend_drag(window: &mut Window, cx: &mut App, to: PointF) {
-        bench_view(window).update(cx, |view, cx| {
-            let pointer = Pointer::Move {
-                at: to,
-                shift: false,
-                position: point(px(0.0), px(0.0)),
-            };
-            view.pointer(pointer, window, cx);
-        });
-    }
-
-    fn bench_view(window: &Window) -> Entity<EditorView> {
-        window
-            .root::<EditorView>()
-            .flatten()
-            .expect("the bench draws only in a window open_with opened on an editor")
-    }
-}
-
-impl EditorWindow {
-    /// The window's Win32 handle, for the app to bring it to the front once shown.
-    #[must_use]
-    pub fn win32_handle(&self) -> NonZeroIsize {
-        self.win32
-    }
-
-    /// Runs `on_closed` once the window is gone, whether the user or [`EditorWindow::close`]
-    /// closed it; at once if it is gone already. Called from inside this window's own update,
-    /// the window is busy and `on_closed` runs at once, so callers ask from outside it.
-    pub fn on_closed(&self, cx: &mut App, on_closed: impl FnOnce(&mut App) + 'static) {
-        let mut waiting = Some(on_closed);
-        let watched = self.window.update(cx, |_, _, cx| {
-            if let Some(on_closed) = waiting.take() {
-                cx.on_release(move |_, cx| on_closed(cx)).detach();
-            }
-        });
-        if let (Err(_), Some(on_closed)) = (watched, waiting) {
-            on_closed(cx);
-        }
-    }
-
-    /// Closes the window. A window the user already closed is left as it is.
-    pub fn close(self, cx: &mut App) {
-        // Err only means the window is already gone, which is the state close asks for.
-        let _ = self
-            .window
-            .update(cx, |_, window, _| window.remove_window());
-    }
-}
-
-/// The editor opens sized round the `shown` part of its image and centred on `monitor`'s display, on
-/// `surface`. With no monitor, or none GPUI knows, it opens on the primary display,
-/// sized as at 100% scaling.
-fn window_options(
-    cx: &App,
-    shown: RectF,
-    monitor: Option<Monitor>,
-    surface: WindowSurface,
-) -> WindowOptions {
-    let display = monitor
-        .and_then(|monitor| {
-            cx.displays()
-                .into_iter()
-                .find(|display| shows(display.visible_bounds().origin, monitor))
-        })
-        .or_else(|| cx.primary_display());
-    let display_id = display.as_ref().map(|display| display.id());
-    let work_area = display.map_or(size(px(1280.0), px(800.0)), |display| {
-        display.visible_bounds().size
-    });
-    let capture_scale = monitor.map(|monitor| monitor.scale);
-    let window_scale = capture_scale.unwrap_or(1.0);
-    let actual_scale = ActualScale::new(capture_display_size(cx), capture_scale, window_scale);
-    let smallest = size(min_width(cx), MIN_HEIGHT);
-    let window_size = opening_size(shown, actual_scale, work_area, smallest);
-    WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            display_id,
-            window_size,
-            cx,
-        ))),
-        display_id,
-        // The editor draws its own caption row; Windows keeps the title for the taskbar.
-        titlebar: Some(TitlebarOptions {
-            title: Some("Flickmark".into()),
-            appears_transparent: true,
-            ..TitlebarOptions::default()
-        }),
-        window_min_size: Some(smallest),
-        window_background: surface.background(),
-        ..WindowOptions::default()
-    }
-}
-
-/// Whether a display whose work area starts at `origin`, in DIPs, is `monitor`: GPUI places a
-/// display's work area at its physical corner divided by its scale.
-fn shows(origin: Point<Pixels>, monitor: Monitor) -> bool {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "desktop coordinates are far below 2^24, where f32 stops being exact"
-    )]
-    let near =
-        |at: Pixels, physical: i32| (f32::from(at) - physical as f32 / monitor.scale).abs() < 0.5;
-    near(origin.x, monitor.work_area.left) && near(origin.y, monitor.work_area.top)
 }
