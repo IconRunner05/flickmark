@@ -189,25 +189,21 @@ fn suggestion(units: &[u16], asked: &[u16]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     use windows::core::h;
 
     use super::*;
+    use crate::apartment::Apartment;
 
     /// Runs `test` with the en-US speller on a thread of its own in a single-threaded COM
     /// apartment, as GPUI's UI thread is, or prints why it cannot.
     fn with_english(test: impl FnOnce(&Speller) + Send + 'static) {
         std::thread::spawn(|| {
-            // SAFETY: balanced below, after the speller is dropped.
-            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
-                .ok()
-                .unwrap();
+            let apartment = Apartment::single_threaded().unwrap();
             match Speller::for_language(h!("en-US")).unwrap() {
                 Some(speller) => test(&speller),
                 None => println!("skipped: Windows has no en-US dictionary here"),
             }
-            // SAFETY: balances the CoInitializeEx above.
-            unsafe { CoUninitialize() };
+            drop(apartment);
         })
         .join()
         .unwrap();

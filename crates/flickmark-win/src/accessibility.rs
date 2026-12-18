@@ -7,9 +7,7 @@ use std::time::{Duration, Instant};
 use flickmark_core::{Point, Rect};
 use windows::Win32::Foundation::{E_INVALIDARG, HWND, LPARAM, POINT, S_OK, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
-};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationElement6,
@@ -35,6 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, BSTR, Interface};
 
+use crate::apartment::Apartment;
 use crate::{Error, window_handle};
 
 /// One element of a window's UI Automation tree, as a screen reader is told it.
@@ -180,13 +179,9 @@ pub fn controls_in_own_windows() -> Result<Vec<Element>, Error> {
 }
 
 fn with_com<T>(work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
-    // SAFETY: COM is initialised for this thread and released below once `work` ends.
-    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
-        .ok()
-        .map_err(Error::Accessibility)?;
+    let apartment = Apartment::multithreaded().map_err(Error::Accessibility)?;
     let worked = work();
-    // SAFETY: balances the successful CoInitializeEx above, after every COM object is dropped.
-    unsafe { CoUninitialize() };
+    drop(apartment);
     worked
 }
 
@@ -708,10 +703,7 @@ pub(crate) mod listening {
     use std::time::{Duration, Instant};
 
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-        CoUninitialize,
-    };
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
     use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Accessibility::{
         CUIAutomation8, IUIAutomation, IUIAutomation5, IUIAutomationElement,
@@ -724,6 +716,8 @@ pub(crate) mod listening {
         UIA_ValuePatternId, UIA_ValueValuePropertyId,
     };
     use windows::core::{BSTR, Interface, Ref, Result, implement};
+
+    use crate::apartment::Apartment;
 
     type Heard = Arc<Mutex<Vec<String>>>;
 
@@ -824,8 +818,7 @@ pub(crate) mod listening {
         let (stop, stopped) = channel::<()>();
         let address = window.0 as usize;
         let client = thread::spawn(move || -> Result<()> {
-            // SAFETY: COM is initialised for this thread and released below.
-            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok()?;
+            let apartment = Apartment::multithreaded()?;
             let listened = (|| -> Result<()> {
                 // SAFETY: CUIAutomation8 is the system class for IUIAutomation and its later
                 // versions; IUIAutomation5 is cast to below for notifications.
@@ -868,8 +861,7 @@ pub(crate) mod listening {
                     automation.RemoveAllEventHandlers()
                 }
             })();
-            // SAFETY: balances the CoInitializeEx above, after every COM object is dropped.
-            unsafe { CoUninitialize() };
+            drop(apartment);
             listened
         });
         let deadline = Instant::now() + Duration::from_secs(30);

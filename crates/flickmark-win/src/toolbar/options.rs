@@ -4,10 +4,7 @@ use std::path::PathBuf;
 
 use flickmark_core::{OptionsEntry, OptionsItem};
 use windows::Win32::Foundation::{ERROR_CANCELLED, HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-    CoTaskMemFree, CoUninitialize,
-};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::{
     FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
 };
@@ -19,6 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HRESULT, HSTRING, w};
 
+use crate::apartment::Apartment;
 use crate::struct_size;
 
 /// The native popup menu of `entries`, destroyed with this value.
@@ -146,21 +144,15 @@ pub(crate) fn pick(
 /// Save folder...: the folder dialog, owned by `owner`, and the folder chosen, or None
 /// when it was cancelled.
 pub(crate) fn choose_folder(owner: HWND) -> windows::core::Result<Option<PathBuf>> {
-    // SAFETY: COM is released below exactly when this call initialised it.
-    let initialised = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+    // A thread already in the other kind of apartment opens the dialog in that one.
+    let apartment = Apartment::single_threaded();
     // SAFETY: reads which window is in the foreground.
     let previous = unsafe { GetForegroundWindow() };
     let chosen = folder_from_dialog(owner);
     // SAFETY: the dialog has closed, so the foreground goes back where it was.
-    // CoUninitialize balances a successful CoInitializeEx, after every COM object here is
-    // dropped.
-    unsafe {
-        // A refused SetForegroundWindow leaves the focus where Windows puts it.
-        let _ = SetForegroundWindow(previous);
-        if initialised {
-            CoUninitialize();
-        }
-    }
+    // A refused SetForegroundWindow leaves the focus where Windows puts it.
+    let _ = unsafe { SetForegroundWindow(previous) };
+    drop(apartment);
     chosen
 }
 

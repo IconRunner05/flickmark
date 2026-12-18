@@ -2,10 +2,9 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::thread::JoinHandle;
 
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
-
 use super::{Checked, Speller};
 use crate::Error;
+use crate::apartment::Apartment;
 
 /// What the spelling thread answers a request with.
 #[derive(Debug)]
@@ -92,11 +91,15 @@ impl SpellingThread {
             .spawn({
                 let shared = Arc::clone(&shared);
                 move || {
-                    // SAFETY: balanced below, after the checker is dropped.
-                    let apartment = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.ok();
-                    let initialised = apartment.is_ok();
                     let waited_on = "the starter waits for this answer";
-                    match apartment.map_err(Error::Spelling).and_then(|()| make()) {
+                    let apartment = match Apartment::single_threaded() {
+                        Ok(apartment) => apartment,
+                        Err(error) => {
+                            tell.send(Err(Error::Spelling(error))).expect(waited_on);
+                            return;
+                        }
+                    };
+                    match make() {
                         Ok(Some(checker)) => {
                             tell.send(Ok(true)).expect(waited_on);
                             serve(&shared, &checker, check, suggest);
@@ -104,10 +107,7 @@ impl SpellingThread {
                         Ok(None) => tell.send(Ok(false)).expect(waited_on),
                         Err(error) => tell.send(Err(error)).expect(waited_on),
                     }
-                    if initialised {
-                        // SAFETY: balances the CoInitializeEx above; the checker is dropped.
-                        unsafe { CoUninitialize() };
-                    }
+                    drop(apartment);
                 }
             })
             .map_err(Error::SpellingThread)?;

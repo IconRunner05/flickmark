@@ -1,5 +1,6 @@
 #[cfg(feature = "ui-automation-test")]
 pub mod accessibility;
+mod apartment;
 pub mod capture;
 pub mod clipboard;
 pub mod crash;
