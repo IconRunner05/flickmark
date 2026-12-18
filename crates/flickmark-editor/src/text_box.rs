@@ -18,6 +18,9 @@ use crate::theme::Theme;
 const CARET_WIDTH: f32 = 1.5;
 /// Screen pixels between the text and the dashed outline around it.
 const OUTLINE_MARGIN: f32 = 4.0;
+/// Screen pixels across each step of the wavy line under a misspelled word, and the height it
+/// rises and falls by.
+const WAVE_STEP: f32 = 2.0;
 
 /// Draws the dashed outline round `block`'s box, which shows where a text box is, typed in or
 /// being dragged out, before its text does.
@@ -374,10 +377,6 @@ fn write_to_clipboard(text: Option<String>, cx: &mut App) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 }
-
-/// Screen pixels across each step of the wavy line under a misspelled word, and the height it
-/// rises and falls by.
-const WAVE_STEP: f32 = 2.0;
 
 /// The wavy line under `word`'s bounds, as one short dash per step, each a step higher or
 /// lower than the last, along its bottom edge.
