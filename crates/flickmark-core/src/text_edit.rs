@@ -141,7 +141,7 @@ impl TextEdit {
     #[must_use]
     pub fn text_for_range(&self, range: Range<usize>) -> (String, Range<usize>) {
         let range = self.snapped(range);
-        let bytes = self.byte_at(range.start)..self.byte_at(range.end);
+        let bytes = byte_at(&self.text, range.start)..byte_at(&self.text, range.end);
         (self.text[bytes].to_owned(), range)
     }
 
@@ -175,8 +175,8 @@ impl TextEdit {
         let start = end - utf16_len(&as_box_text(new));
         self.marked = (start < end).then_some(start..end);
         let selected = selected.unwrap_or(end - start..end - start);
-        self.anchor = self.snap((start + selected.start).min(end));
-        self.head = self.snap((start + selected.end).min(end));
+        self.anchor = snap(&self.text, (start + selected.start).min(end));
+        self.head = snap(&self.text, (start + selected.end).min(end));
         Ok(())
     }
 
@@ -263,7 +263,7 @@ impl TextEdit {
     /// do once the editor's layout has found the offset below or above the caret; `extend`
     /// (Shift) keeps the selection's other end where it is.
     pub fn move_to(&mut self, offset: usize, extend: bool) {
-        self.head = self.snap(offset);
+        self.head = snap(&self.text, offset);
         if !extend {
             self.anchor = self.head;
         }
@@ -294,7 +294,7 @@ impl TextEdit {
     /// ends, the offset is the start of the next.
     #[must_use]
     pub fn position(&self, offset: usize, lines: &[Range<usize>]) -> LinePosition {
-        let byte = self.byte_at(offset);
+        let byte = byte_at(&self.text, offset);
         let line = lines
             .iter()
             .rposition(|line| line.start <= byte)
@@ -318,14 +318,14 @@ impl TextEdit {
     }
 
     fn line_start(&self, offset: usize) -> usize {
-        let byte = self.byte_at(offset);
+        let byte = byte_at(&self.text, offset);
         self.text[..byte]
             .rfind('\n')
             .map_or(0, |line_break| utf16_len(&self.text[..=line_break]))
     }
 
     fn line_end(&self, offset: usize) -> usize {
-        let byte = self.byte_at(offset);
+        let byte = byte_at(&self.text, offset);
         self.text[byte..]
             .find('\n')
             .map_or(utf16_len(&self.text), |line_break| {
@@ -335,7 +335,7 @@ impl TextEdit {
 
     fn remove_selection(&mut self) {
         let selection = self.selection();
-        let bytes = self.byte_at(selection.start)..self.byte_at(selection.end);
+        let bytes = byte_at(&self.text, selection.start)..byte_at(&self.text, selection.end);
         self.text.replace_range(bytes, "");
         self.anchor = selection.start;
         self.head = selection.start;
@@ -353,34 +353,18 @@ impl TextEdit {
         if utf16_len(&self.text) - range.len() + added > MAX_UNITS {
             return Err(TextEditError::TooLong);
         }
-        let bytes = self.byte_at(range.start)..self.byte_at(range.end);
+        let bytes = byte_at(&self.text, range.start)..byte_at(&self.text, range.end);
         self.text.replace_range(bytes, &new);
         Ok(range.start + added)
     }
 
     fn snapped(&self, range: Range<usize>) -> Range<usize> {
-        let (start, end) = (self.snap(range.start), self.snap(range.end));
+        let (start, end) = (snap(&self.text, range.start), snap(&self.text, range.end));
         start.min(end)..start.max(end)
     }
 
-    /// `offset` moved inside the text and back onto the start of the character it falls in.
-    fn snap(&self, offset: usize) -> usize {
-        utf16_len(&self.text[..self.byte_at(offset)])
-    }
-
-    fn byte_at(&self, offset: usize) -> usize {
-        let mut units = 0;
-        for (byte, character) in self.text.char_indices() {
-            units += character.len_utf16();
-            if units > offset {
-                return byte;
-            }
-        }
-        self.text.len()
-    }
-
     fn previous(&self, offset: usize) -> usize {
-        let byte = self.byte_at(offset);
+        let byte = byte_at(&self.text, offset);
         self.text[..byte]
             .chars()
             .next_back()
@@ -388,7 +372,7 @@ impl TextEdit {
     }
 
     fn next(&self, offset: usize) -> usize {
-        let byte = self.byte_at(offset);
+        let byte = byte_at(&self.text, offset);
         self.text[byte..]
             .chars()
             .next()
@@ -398,6 +382,23 @@ impl TextEdit {
 
 fn utf16_len(text: &str) -> usize {
     text.chars().map(char::len_utf16).sum()
+}
+
+/// `offset`, in UTF-16 code units, moved inside `text` and back onto the start of the character
+/// it falls in.
+pub(crate) fn snap(text: &str, offset: usize) -> usize {
+    utf16_len(&text[..byte_at(text, offset)])
+}
+
+fn byte_at(text: &str, offset: usize) -> usize {
+    let mut units = 0;
+    for (byte, character) in text.char_indices() {
+        units += character.len_utf16();
+        if units > offset {
+            return byte;
+        }
+    }
+    text.len()
 }
 
 /// `text` as a box keeps it: `\r\n` and `\r`, which Windows' Enter and pasted text carry, as
