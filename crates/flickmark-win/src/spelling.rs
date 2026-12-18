@@ -13,6 +13,10 @@ use windows::core::{HSTRING, PWSTR};
 use crate::Error;
 use crate::text::user_locale;
 
+mod worker;
+
+pub use worker::{Answer, SpellingThread};
+
 /// The longest word, in UTF-16 units, the speller takes back from Windows. Our limit: the
 /// same number as the one the spelling API's documentation names and its headers leave
 /// undefined.
@@ -22,7 +26,7 @@ const MOST_SUGGESTIONS: usize = 5;
 
 /// Windows' spell checker for the user's default language, usable only on the COM apartment
 /// thread that made it.
-pub struct Speller {
+pub(crate) struct Speller {
     checker: ISpellChecker,
 }
 
@@ -128,6 +132,7 @@ impl Speller {
 
 /// The words of one check: those Windows flagged and could be shown, and how many more it
 /// flagged that cannot be.
+#[derive(Debug)]
 pub struct Checked {
     pub misspelled: Vec<Misspelling>,
     /// Flagged words dropped because the checker's answer for them was unusable: a range that is

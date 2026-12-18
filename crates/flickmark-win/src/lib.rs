@@ -218,6 +218,10 @@ pub enum Error {
     TextMaskShape(#[from] flickmark_core::GlyphMaskError),
     #[error("Windows' spell checker failed")]
     Spelling(#[source] windows::core::Error),
+    #[error("the spelling thread could not start")]
+    SpellingThread(#[source] std::io::Error),
+    #[error("the spell checker stopped after an earlier failure")]
+    SpellingStopped,
 }
 
 #[cfg(test)]
