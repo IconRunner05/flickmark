@@ -29,6 +29,9 @@ opt-level = 3
 
 [profile.scan-only]
 inherits = "release"
+# Thin, not the release's fat: it imports what the release does in a third of the build time, and
+# CI scans the fat release exe itself.
+lto = "thin"
 
 [profile.scan-only.package.gpui_windows]
 debug-assertions = true
