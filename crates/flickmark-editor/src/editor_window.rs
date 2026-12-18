@@ -672,7 +672,7 @@ impl EditorView {
                 crop_handles: false,
                 over: Some(paint_text_box(
                     text_box.clone(),
-                    theme.accent,
+                    theme,
                     input,
                     self.focus.clone(),
                 )),

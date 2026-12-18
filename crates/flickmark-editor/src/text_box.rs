@@ -13,6 +13,7 @@ use gpui::{
 use crate::canvas::rgba;
 use crate::placement::Fit;
 use crate::text::{LaidLine, lay_out, line_width};
+use crate::theme::Theme;
 
 const CARET_WIDTH: f32 = 1.5;
 /// Screen pixels between the text and the dashed outline around it.
@@ -235,9 +236,11 @@ impl TextBox {
         self.offset_at(fit.image_point(position), window)
     }
 
-    /// Draws the dashed outline, the selection, the composition's underline and the caret over
-    /// the box's text, which the canvas draws as [`TextBox::preview`].
-    pub(crate) fn paint(&self, fit: &Fit, accent: Rgba, window: &mut Window) {
+    /// Draws the dashed outline, the selection, the composition's underline, a wavy line under
+    /// each misspelled word and the caret over the box's text, which the canvas draws as
+    /// [`TextBox::preview`]. Committed text never shows the wavy lines.
+    pub(crate) fn paint(&self, fit: &Fit, theme: Theme, window: &mut Window) {
+        let accent = theme.accent;
         paint_outline(&self.block(window), fit, accent, window);
         let lines = self.screen_lines(fit, window);
         let ranges = self.line_ranges(window);
@@ -253,6 +256,13 @@ impl TextBox {
                     size(bounds.size.width, px(1.0)),
                 );
                 window.paint_quad(fill(underline, accent));
+            }
+        }
+        for range in self.flagged.underlined(&self.edit) {
+            for bounds in self.spans(&lines, &ranges, &range) {
+                for wave in squiggle(bounds) {
+                    window.paint_quad(fill(wave, theme.misspelled));
+                }
             }
         }
         let head = self.edit.position(self.edit.caret(), &ranges);
@@ -365,8 +375,46 @@ fn write_to_clipboard(text: Option<String>, cx: &mut App) {
     }
 }
 
+/// Screen pixels across each step of the wavy line under a misspelled word, and the height it
+/// rises and falls by.
+const WAVE_STEP: f32 = 2.0;
+
+/// The wavy line under `word`'s bounds, as one short dash per step, each a step higher or
+/// lower than the last, along its bottom edge.
+fn squiggle(word: Bounds<Pixels>) -> impl Iterator<Item = Bounds<Pixels>> {
+    let step = px(WAVE_STEP);
+    std::iter::successors(Some((word.origin.x, true)), move |&(x, high)| {
+        Some((x + step, !high))
+    })
+    .take_while(move |&(x, _)| x < word.right())
+    .map(move |(x, high)| {
+        let rise = if high { step } else { px(0.0) };
+        Bounds::new(
+            point(x, word.bottom() - rise - px(1.0)),
+            size((word.right() - x).min(step), px(1.0)),
+        )
+    })
+}
+
 fn caret(lines: &[LaidLine], at: LinePosition) -> Bounds<Pixels> {
     let line = &lines[at.line];
     let x = line.origin.x + line.shaped.x_for_index(at.byte);
     Bounds::new(point(x, line.origin.y), size(px(CARET_WIDTH), line.height))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wavy_line_spans_the_word_exactly_alternating_up_and_down_along_its_bottom() {
+        let word = Bounds::new(point(px(10.0), px(20.0)), size(px(7.0), px(16.0)));
+        let waves: Vec<_> = squiggle(word).collect();
+        let lefts: Vec<_> = waves.iter().map(|wave| wave.origin.x).collect();
+        assert_eq!(lefts, [px(10.0), px(12.0), px(14.0), px(16.0)]);
+        assert_eq!(waves.last().map(Bounds::right), Some(word.right()));
+        let tops: Vec<_> = waves.iter().map(|wave| wave.origin.y).collect();
+        assert_eq!(tops, [px(33.0), px(35.0), px(33.0), px(35.0)]);
+        assert!(waves.iter().all(|wave| wave.bottom() <= word.bottom()));
+    }
 }

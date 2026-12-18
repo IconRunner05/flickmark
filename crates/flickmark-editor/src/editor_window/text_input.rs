@@ -2,24 +2,25 @@ use std::ops::Range;
 
 use flickmark_core::{TextEdit, TextEditError};
 use gpui::{
-    App, Bounds, FocusHandle, InputHandler, Pixels, Point, Rgba, UTF16Selection, WeakEntity, Window,
+    App, Bounds, FocusHandle, InputHandler, Pixels, Point, UTF16Selection, WeakEntity, Window,
 };
 
 use super::{EditorView, edit_refusal, update_while_open};
 use crate::canvas::PaintOver;
 use crate::placement::Fit;
 use crate::text_box::TextBox;
+use crate::theme::Theme;
 
 /// Draws the box's caret and selection over the canvas, and hands the window's text input
 /// and input method to it while the editor has focus.
 pub(super) fn paint_text_box(
     text_box: TextBox,
-    accent: Rgba,
+    theme: Theme,
     view: WeakEntity<EditorView>,
     focus: FocusHandle,
 ) -> PaintOver {
     Box::new(move |fit, window, cx| {
-        text_box.paint(fit, accent, window);
+        text_box.paint(fit, theme, window);
         window.handle_input(&focus, BoxInput { view, fit: *fit }, cx);
     })
 }

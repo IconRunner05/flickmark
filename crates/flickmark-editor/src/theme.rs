@@ -38,6 +38,8 @@ pub(crate) struct Theme {
     pub scroll_thumb: Rgba,
     /// Round the minimap's view and the colour picker's marker.
     pub frame: Rgba,
+    /// The wavy line under a misspelled word in an open text box.
+    pub misspelled: Rgba,
     /// Whether to leave off shadows and fading hovers, whose blends are no system colour.
     flat: bool,
     /// Whether the window is glass, so panels over the capture may frost it.
@@ -170,6 +172,7 @@ impl Theme {
                 close_hover: CLOSE_HOVER,
                 scroll_thumb: SCROLL_THUMB,
                 frame: HANDLE,
+                misspelled: rgba(0xff45_3aff),
                 flat: false,
                 glass,
                 tooltip_delay,
@@ -192,6 +195,7 @@ impl Theme {
                 close_hover: CLOSE_HOVER,
                 scroll_thumb: SCROLL_THUMB,
                 frame: HANDLE,
+                misspelled: rgba(0xff3b_30ff),
                 flat: false,
                 glass,
                 tooltip_delay,
@@ -220,6 +224,7 @@ impl Theme {
             close_hover: highlight,
             scroll_thumb: window_text,
             frame: highlight,
+            misspelled: highlight,
             flat: true,
             glass: false,
             tooltip_delay,
@@ -353,6 +358,7 @@ mod tests {
                 "{appearance:?}"
             );
             assert_eq!(theme.frame, core_color(highlight), "{appearance:?}");
+            assert_eq!(theme.misspelled, core_color(highlight), "{appearance:?}");
             assert!(
                 theme.shadows(vec![shadow.clone()]).is_empty(),
                 "{appearance:?}"
