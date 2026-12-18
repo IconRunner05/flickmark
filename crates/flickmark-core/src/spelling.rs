@@ -44,7 +44,7 @@ impl Misspelling {
     }
 }
 
-/// What the spell checker last found in a text box, and the version of its text last asked
+/// What the spell checker last found in a text box, and the revision of its text last asked
 /// about.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Flagged {
