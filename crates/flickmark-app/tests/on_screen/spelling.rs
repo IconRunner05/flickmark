@@ -68,14 +68,7 @@ fn flag_teh(text: &str) -> Vec<Misspelling> {
 /// types `text` into it; gives a point on the box's first word.
 pub fn type_in_new_box(heard: &Heard, text: &str) -> Result<Point, String> {
     pick_tool("Text")?;
-    let screenshot = poll(|controls| {
-        controls
-            .iter()
-            .find(|control| control.name == "Screenshot")
-            .cloned()
-            .ok_or_else(|| "no screenshot is shown".to_owned())
-    })?;
-    let at = point_in(screenshot.bounds, 0.3, 0.5);
+    let at = on_canvas()?;
     super::click_at(at)?;
     asked_about(heard, "")
         .map_err(|missing| format!("the new text box never reached the checker: {missing}"))?;
@@ -85,6 +78,18 @@ pub fn type_in_new_box(heard: &Heard, text: &str) -> Result<Point, String> {
         x: at.x + 6,
         y: at.y + 10,
     })
+}
+
+/// The point on the screenshot where each test opens its text box.
+pub fn on_canvas() -> Result<Point, String> {
+    let screenshot = poll(|controls| {
+        controls
+            .iter()
+            .find(|control| control.name == "Screenshot")
+            .cloned()
+            .ok_or_else(|| "no screenshot is shown".to_owned())
+    })?;
+    Ok(point_in(screenshot.bounds, 0.3, 0.5))
 }
 
 /// Waits for the checker to be asked about exactly `text`, skipping older texts.

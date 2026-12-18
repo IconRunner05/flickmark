@@ -419,6 +419,8 @@ pub enum Key {
     F10,
     /// The Menu key, which opens a context menu.
     Menu,
+    /// A letter key, A to Z.
+    Letter(char),
 }
 
 /// Presses `keys` together, as a person does a shortcut: each goes down in order, then each
@@ -428,6 +430,10 @@ pub enum Key {
 /// # Errors
 ///
 /// [`Error::InputRefused`] if Windows does not take a key.
+///
+/// # Panics
+///
+/// If a [`Key::Letter`] is not A to Z.
 pub fn press_keys(keys: &[Key]) -> Result<(), Error> {
     let virtual_key = |pressed: Key| match pressed {
         Key::Backspace => VK_BACK,
@@ -435,6 +441,13 @@ pub fn press_keys(keys: &[Key]) -> Result<(), Error> {
         Key::Shift => VK_SHIFT,
         Key::F10 => VK_F10,
         Key::Menu => VK_APPS,
+        Key::Letter(letter) => {
+            assert!(
+                letter.is_ascii_alphabetic(),
+                "a letter key is A to Z, not {letter:?}"
+            );
+            VIRTUAL_KEY(u16::from(letter.to_ascii_uppercase() as u8))
+        }
     };
     let down = keys
         .iter()
@@ -455,10 +468,21 @@ pub fn press_keys(keys: &[Key]) -> Result<(), Error> {
 ///
 /// [`Error::InputRefused`] if Windows does not take a unit.
 pub fn type_text(text: &str) -> Result<(), Error> {
-    text.encode_utf16().try_for_each(|unit| {
-        key(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE)?;
-        key(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)
-    })
+    typed(text).try_for_each(|input| send_input(&[input]))
+}
+
+/// Clicks the left button at `at` and types `text`, in one batch of input, so Windows queues
+/// every key before the window under the pointer handles the click. Call it from a thread that
+/// owns no window.
+///
+/// # Errors
+///
+/// [`Error::InputRefused`] if Windows does not take the move or the batch.
+pub fn click_then_type(at: Point, text: &str) -> Result<(), Error> {
+    move_pointer(at)?;
+    let click = [mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)];
+    let batch: Vec<INPUT> = click.into_iter().chain(typed(text)).collect();
+    send_input(&batch)
 }
 
 const DRAG_STEPS: i32 = 8;
@@ -472,7 +496,15 @@ fn move_pointer(to: Point) -> Result<(), Error> {
 }
 
 fn press(button: MOUSE_EVENT_FLAGS) -> Result<(), Error> {
-    send_input(INPUT {
+    send_input(&[mouse(button)])
+}
+
+fn key(key: VIRTUAL_KEY, unit: u16, flags: KEYBD_EVENT_FLAGS) -> Result<(), Error> {
+    send_input(&[keyboard(key, unit, flags)])
+}
+
+fn mouse(button: MOUSE_EVENT_FLAGS) -> INPUT {
+    INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
@@ -480,11 +512,11 @@ fn press(button: MOUSE_EVENT_FLAGS) -> Result<(), Error> {
                 ..Default::default()
             },
         },
-    })
+    }
 }
 
-fn key(key: VIRTUAL_KEY, unit: u16, flags: KEYBD_EVENT_FLAGS) -> Result<(), Error> {
-    send_input(INPUT {
+fn keyboard(key: VIRTUAL_KEY, unit: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
@@ -494,13 +526,23 @@ fn key(key: VIRTUAL_KEY, unit: u16, flags: KEYBD_EVENT_FLAGS) -> Result<(), Erro
                 ..Default::default()
             },
         },
+    }
+}
+
+fn typed(text: &str) -> impl Iterator<Item = INPUT> {
+    text.encode_utf16().flat_map(|unit| {
+        [
+            keyboard(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE),
+            keyboard(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
+        ]
     })
 }
 
-fn send_input(input: INPUT) -> Result<(), Error> {
+fn send_input(inputs: &[INPUT]) -> Result<(), Error> {
     let size = i32::try_from(size_of::<INPUT>()).expect("INPUT fits in i32");
-    // SAFETY: `input` is one event of the size passed.
-    if unsafe { SendInput(&[input], size) } != 1 {
+    let count = u32::try_from(inputs.len()).expect("a test sends a few hundred events at most");
+    // SAFETY: `inputs` are events of the size passed.
+    if unsafe { SendInput(inputs, size) } != count {
         return Err(Error::InputRefused(windows::core::Error::from_thread()));
     }
     thread::sleep(INPUT_WAIT);
