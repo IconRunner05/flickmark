@@ -69,7 +69,7 @@ pub use settings::{
     MAX_SETTINGS_BYTES, Modifiers, SaveFormat, Settings, SettingsProblem, ToolbarPosition,
 };
 pub use settings_change::{Applied, SettingsNotice, SettingsSaveError, settings_notice};
-pub use spelling::{Fix, Misspelling};
+pub use spelling::{Fix, Flagged, Misspelling};
 pub use startup::{StartupEntryError, run_command, starts};
 pub use step::Step;
 pub use strip::{ColorControl, ColorValue, Hsv, Setting, TypedValue, Warning, groups_that_fit};
