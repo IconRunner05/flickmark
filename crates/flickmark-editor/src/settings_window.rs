@@ -4,9 +4,10 @@ use std::rc::Rc;
 
 use flickmark_core::thumbnail_layout::ThumbnailStay;
 use flickmark_core::{
-    AfterCapture, Applied, Hotkey, HotkeyAction, Modifiers, Policy, SET_BY_ORGANISATION,
-    SaveFormat, Saving, Settings, SettingsNotice, SettingsProblem, StartupEntryError,
-    ToolbarPosition, closes_window, saving_off_reason, settings_notice, tooltip_text,
+    AfterCapture, Applied, Hotkey, HotkeyAction, IgnoredWords, Modifiers, Policy,
+    SET_BY_ORGANISATION, SaveFormat, Saving, Settings, SettingsNotice, SettingsProblem,
+    StartupEntryError, ToolbarPosition, closes_window, saving_off_reason, settings_notice,
+    tooltip_text,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -20,12 +21,14 @@ use gpui::{
 use crate::caption::caption_row;
 use crate::icons::icon_of;
 use crate::menu::{MenuFocus, MenuRow, RowState, expandable};
+use crate::spelling::Spelling;
 use crate::text::register_inter;
 use crate::theme::{CORNER, ControlFill, Theme, WindowSurface, filled, window_surface};
 use crate::tooltip::{hover_time, with_tooltip};
 use crate::{Error, Log, open_window, win32_handle};
 
 const WORK_AREA_MARGIN: Pixels = px(12.0);
+const CLEAR_IGNORED_WORDS: &str = "Clear ignored words";
 
 type Apply = Rc<dyn Fn(Settings) -> Applied>;
 /// Reads the settings file's own values as the app holds them now.
@@ -213,6 +216,14 @@ impl SettingsView {
         self.change(changed);
     }
 
+    /// Empties the ignored words through the app, and gives open editors the list the app kept.
+    fn clear_ignored_words(&mut self, cx: &mut App) {
+        self.edit(|settings| settings.ignored_words = IgnoredWords::default());
+        if cx.has_global::<Spelling>() {
+            cx.global_mut::<Spelling>().ignored = (self.current)().ignored_words;
+        }
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let held = event.keystroke.modifiers;
@@ -307,6 +318,11 @@ impl Render for SettingsView {
             ],
         );
         let saving = group("Saving", theme, self.saving_rows(&settings, theme, cx));
+        let spelling = group(
+            "Spelling",
+            theme,
+            vec![Self::ignored_words_row(&settings, theme, cx)],
+        );
         let hotkeys = group(
             "Hotkeys",
             theme,
@@ -336,6 +352,7 @@ impl Render for SettingsView {
             .gap(px(16.0))
             .child(general)
             .child(saving)
+            .child(spelling)
             .child(hotkeys)
             .children(self.notice.clone().map(|notice| {
                 div()
@@ -656,6 +673,31 @@ impl SettingsView {
         vec![folder.into_any_element(), format]
     }
 
+    /// How many words the user chose to ignore when spell checking, and a button that clears
+    /// them, dimmed and out of reach while there are none.
+    fn ignored_words_row(settings: &Settings, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let count = settings.ignored_words.len();
+        let clear = button(
+            CLEAR_IGNORED_WORDS,
+            CLEAR_IGNORED_WORDS,
+            "Clear",
+            false,
+            theme,
+        );
+        let clear = if count == 0 {
+            clear.tab_stop(false).text_color(theme.dimmed)
+        } else {
+            clear.on_click(cx.listener(|view, _, _, cx| {
+                view.clear_ignored_words(cx);
+                cx.notify();
+            }))
+        };
+        setting_row("Ignored words", theme)
+            .child(shown_value(word_count(count), theme))
+            .child(clear)
+            .into_any_element()
+    }
+
     /// The action's hotkey on a button that records the next key pressed, and a reset to its
     /// default while it has another, the only way back to `PrtSc`, which never reaches a window
     /// as a key press.
@@ -707,6 +749,15 @@ impl SettingsView {
 
 /// How wide a dropdown or hotkey button is, so the controls line up down the window.
 const DROPDOWN_WIDTH: Pixels = px(180.0);
+
+/// The number of ignored words as shown beside the button that clears them.
+fn word_count(count: usize) -> String {
+    match count {
+        0 => "None".to_owned(),
+        1 => "1 word".to_owned(),
+        _ => format!("{count} words"),
+    }
+}
 
 /// The menu rows of `choices`, `current` checked.
 fn menu_rows(choices: &[Choice], current: Choice) -> Vec<MenuRow> {
@@ -949,4 +1000,16 @@ fn button(id: &str, name: &str, text: &str, pressed: bool, theme: Theme) -> Stat
         .border_color(theme.hairline)
         .justify_center()
         .child(text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ignored_words_are_counted_in_words_and_none_when_there_are_none() {
+        assert_eq!(word_count(0), "None");
+        assert_eq!(word_count(1), "1 word");
+        assert_eq!(word_count(128), "128 words");
+    }
 }

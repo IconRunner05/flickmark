@@ -29,6 +29,18 @@ pub enum IgnoreRefusal {
 }
 
 impl IgnoredWords {
+    /// How many words the list holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the list holds no words.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Whether `word` is in the list, in any case.
     #[must_use]
     pub fn contains(&self, word: &str) -> bool {
@@ -152,8 +164,10 @@ pub(in crate::settings) mod tests {
 
     #[test]
     fn ignoring_a_word_adds_it_lower_cased_once_and_refuses_a_non_word_or_a_new_word_when_full() {
+        assert!(IgnoredWords::default().is_empty());
         let words = IgnoredWords::default().with("Teh").unwrap();
         assert_eq!(words.0, ["teh"]);
+        assert_eq!((words.len(), words.is_empty()), (1, false));
         assert_eq!(words.with("TEH"), Ok(words.clone()));
         assert_eq!(
             words.with("don\u{2019}t").unwrap().0,
