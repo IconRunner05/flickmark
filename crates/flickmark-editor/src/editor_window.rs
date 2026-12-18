@@ -3,6 +3,7 @@ mod input;
 mod spelling;
 mod text_input;
 
+use std::cell::Cell;
 use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -28,9 +29,10 @@ use crate::canvas::{OnPointer, Overlay, PaintOver, Previews, document_canvas, re
 use crate::caption::{CaptionRow, min_width};
 use crate::frost::Frost;
 use crate::menu::MenuRow;
-use crate::placement::{MIN_HEIGHT, Placement, opening_size, refit_size};
+use crate::placement::{Fit, MIN_HEIGHT, Placement, opening_size, refit_size};
 use crate::settings_window::settings_opener;
 use crate::shape_menu::ShapeMenu;
+use crate::spell_menu::SpellMenu;
 use crate::strip::{StripGroup, crop_strip, property_strip};
 use crate::text::{line_width, register_inter};
 use crate::text_box::{TextBox, paint_outline};
@@ -176,6 +178,12 @@ struct EditorView {
     save_as: Option<Task<()>>,
     /// Waits for the spell checker's answer about the open box's text.
     spell_check: Option<Task<()>>,
+    /// Waits for the spell checker's suggestions for the word the spelling menu opens on.
+    suggesting: Option<Task<()>>,
+    /// The spelling menu on a word in the open box while it is open.
+    spell_menu: Option<SpellMenu>,
+    /// How the open box was last drawn, to place its keyboard menu by.
+    box_drawn: Rc<Cell<Option<Fit>>>,
     focus: FocusHandle,
     _appearance: Subscription,
     _activation: Subscription,
@@ -239,6 +247,9 @@ impl EditorView {
             outputs,
             save_as: None,
             spell_check: None,
+            suggesting: None,
+            spell_menu: None,
+            box_drawn: Rc::default(),
             focus,
             _appearance: appearance,
             _activation: activation,
@@ -325,6 +336,8 @@ impl EditorView {
 
     /// The box's text becomes a shape in one undo step, and the box closes.
     fn close_text_box(&mut self, window: &Window) {
+        self.spell_menu = None;
+        self.suggesting = None;
         let Some(text_box) = self.text_box.take() else {
             return;
         };
@@ -675,6 +688,7 @@ impl EditorView {
                     theme,
                     input,
                     self.focus.clone(),
+                    Rc::clone(&self.box_drawn),
                 )),
             },
             None => Overlay {
@@ -698,6 +712,7 @@ impl Render for EditorView {
         let theme = Theme::for_appearance(window.appearance(), self.surface, hover_time(cx));
         let view = cx.entity().downgrade();
         let restacker = view.clone();
+        let speller = view.clone();
         let (toolbar, actions) = self.caption_controls(&view, theme, window, cx);
         let strip = self.strip(&view, theme);
         let input = view.clone();
@@ -759,6 +774,13 @@ impl Render for EditorView {
                 menu.element(&self.document, theme, move |picked, window, cx| {
                     update_while_open(&restacker, cx, |view, cx| {
                         view.close_menu(picked, window, cx);
+                    });
+                })
+            }))
+            .children(self.spell_menu.as_ref().map(|menu| {
+                menu.element(theme, move |picked, window, cx| {
+                    update_while_open(&speller, cx, |view, cx| {
+                        view.close_spell_menu(picked, window, cx);
                     });
                 })
             }))

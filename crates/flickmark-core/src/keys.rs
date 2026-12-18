@@ -72,6 +72,8 @@ pub enum TextKey {
     Paste,
     /// Esc: the text becomes a shape and the box closes.
     Commit,
+    /// Shift+F10 or the Menu key: the spelling menu on the misspelled word at the caret.
+    Menu,
 }
 
 /// Which neighbouring line Up or Down moves the caret to.
@@ -154,6 +156,8 @@ fn text_key(key: &str, modifiers: Modifiers) -> Option<TextKey> {
         "down" => line(LineStep::Down),
         "enter" => Some(TextKey::LineBreak),
         "escape" => Some(TextKey::Commit),
+        "f10" if extend => Some(TextKey::Menu),
+        "menu" => Some(TextKey::Menu),
         _ => None,
     }
 }
@@ -524,6 +528,9 @@ mod tests {
         assert_eq!(text("delete", NONE), key(TextKey::DeleteForward));
         assert_eq!(text("enter", NONE), key(TextKey::LineBreak));
         assert_eq!(text("escape", NONE), key(TextKey::Commit));
+        assert_eq!(text("f10", shift), key(TextKey::Menu));
+        assert_eq!(text("menu", NONE), key(TextKey::Menu));
+        assert_eq!(text("f10", NONE), None);
         assert_eq!(
             text("left", NONE),
             key(TextKey::MoveCaret {

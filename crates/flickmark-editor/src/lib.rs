@@ -13,6 +13,7 @@ mod placement;
 mod restricted_platform;
 mod settings_window;
 mod shape_menu;
+mod spell_menu;
 mod spelling;
 mod strip;
 mod text;

@@ -1,4 +1,6 @@
+use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
 
 use flickmark_core::{TextEdit, TextEditError};
 use gpui::{
@@ -18,8 +20,10 @@ pub(super) fn paint_text_box(
     theme: Theme,
     view: WeakEntity<EditorView>,
     focus: FocusHandle,
+    drawn: Rc<Cell<Option<Fit>>>,
 ) -> PaintOver {
     Box::new(move |fit, window, cx| {
+        drawn.set(Some(*fit));
         text_box.paint(fit, theme, window);
         window.handle_input(&focus, BoxInput { view, fit: *fit }, cx);
     })

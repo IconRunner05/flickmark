@@ -2,7 +2,7 @@ use flickmark_core::{
     Activity, BoxPress, Command, CopiedShape, Drag, History, KeyAction, Modifiers, Output, PointF,
     Press, Start, TextKey, Tool, action_for_key, shape_at, text_reopened_at,
 };
-use gpui::{Context, KeyDownEvent, ModifiersChangedEvent, Window, point};
+use gpui::{Context, KeyDownEvent, ModifiersChangedEvent, Pixels, Point, Window, point};
 
 use super::{EditorView, Pan, edit_refusal};
 use crate::canvas::Pointer;
@@ -100,17 +100,35 @@ impl EditorView {
                 at,
                 reach,
                 position,
-            } => {
-                self.menu = None;
-                let idle =
-                    self.text_box.is_none() && self.drag.is_none() && self.line_draft.is_none();
-                if let Some(id) = shape_at(&self.document, at, reach).filter(|_| idle) {
-                    self.selected = Some(id);
-                    self.menu = Some(ShapeMenu::open(id, position, &self.document, window, cx));
-                }
-            }
+            } => self.right_click(at, reach, position, window, cx),
         }
         cx.notify();
+    }
+
+    /// A right-click at `at` in image pixels, `position` in the window: the spelling menu on a
+    /// misspelled word in the open box, or else the shape menu on the shape there while nothing
+    /// is being made.
+    fn right_click(
+        &mut self,
+        at: PointF,
+        reach: f32,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        if let Some(word) = self
+            .text_box
+            .as_ref()
+            .and_then(|text_box| text_box.misspelling_at(at, reach, window))
+        {
+            self.open_spell_menu(word, position, window, cx);
+        }
+        let idle = self.text_box.is_none() && self.drag.is_none() && self.line_draft.is_none();
+        if let Some(id) = shape_at(&self.document, at, reach).filter(|_| idle) {
+            self.selected = Some(id);
+            self.menu = Some(ShapeMenu::open(id, position, &self.document, window, cx));
+        }
     }
 
     /// A press on the screenshot, past the colour sampler and Space's pan.
@@ -308,6 +326,7 @@ impl EditorView {
                 }
             }
             KeyAction::Text(TextKey::Commit) => self.close_text_box(window),
+            KeyAction::Text(TextKey::Menu) => self.open_spell_menu_at_caret(window, cx),
             KeyAction::Text(key) => {
                 if let Some(text_box) = &mut self.text_box
                     && let Err(error) = text_box.key(key, window, cx)

@@ -91,6 +91,47 @@ impl TextBox {
         self.flagged.answer(revision, found, &self.edit, ignored);
     }
 
+    /// The misspelled word at or touching the character nearest `at` in image pixels, when `at`
+    /// is in the box, as [`Flagged::at`] finds it.
+    pub(crate) fn misspelling_at(
+        &self,
+        at: PointF,
+        reach: f32,
+        window: &Window,
+    ) -> Option<Misspelling> {
+        let shape = self.origin.frame().around(self.block(window));
+        if !hits(&shape, &self.origin.style(), at, reach) {
+            return None;
+        }
+        self.flagged
+            .at(self.offset_at(at, window), &self.edit)
+            .cloned()
+    }
+
+    /// The misspelled word at or touching the caret, as [`Flagged::at`] finds it.
+    pub(crate) fn misspelling_at_caret(&self) -> Option<Misspelling> {
+        self.flagged.at(self.edit.caret(), &self.edit).cloned()
+    }
+
+    /// Puts `with` in place of `word`, measured as typing is.
+    ///
+    /// # Errors
+    ///
+    /// [`TextEditError`] if the change was refused, the box left as it was.
+    pub(crate) fn correct(
+        &mut self,
+        word: &Misspelling,
+        with: &str,
+        window: &Window,
+    ) -> Result<(), TextEditError> {
+        self.edit_measured(window, |edit| edit.replace(Some(word.range()), with))
+    }
+
+    /// Stops underlining the words in `ignored`.
+    pub(crate) fn ignore(&mut self, ignored: &IgnoredWords) {
+        self.flagged.ignore(ignored, &self.edit);
+    }
+
     /// Applies `change`, keeping the result only if GPUI can measure it.
     ///
     /// # Errors
@@ -174,8 +215,8 @@ impl TextBox {
         self.edit.drag_to(offset);
     }
 
-    /// Acts on `key`. [`TextKey::Commit`] closes the box, which only the editor can do, so it is
-    /// the editor's to handle and does nothing here.
+    /// Acts on `key`. [`TextKey::Commit`] closes the box and [`TextKey::Menu`] opens a menu, which
+    /// only the editor can do, so they are the editor's to handle and do nothing here.
     ///
     /// # Errors
     ///
@@ -202,7 +243,7 @@ impl TextBox {
                     self.edit_measured(window, |edit| edit.replace(None, &text))?;
                 }
             }
-            TextKey::Commit => {}
+            TextKey::Commit | TextKey::Menu => {}
         }
         Ok(())
     }
