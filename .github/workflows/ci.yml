@@ -316,6 +316,19 @@ jobs:
           cargo test --release --locked -p flickmark-win --lib --no-run
           cargo test --release --locked -p flickmark-app --test caption_fit --no-run
 
+      - name: Draw the loupe at 100%, 150% and 200%
+        shell: bash
+        env:
+          FLICKMARK_LOUPE_IMAGES: ${{ runner.temp }}/loupe
+        run: cargo test --release --locked -p flickmark-win --lib -- --ignored --exact loupe::tests::the_loupe_draws_into_an_image_at_each_scale
+
+      - name: Upload the loupe images
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: loupe
+          path: ${{ runner.temp }}/loupe
+          if-no-files-found: error
+
       - name: "DPI: full-screen copy and toolbar scale at 100-175%"
         shell: bash
         run: |

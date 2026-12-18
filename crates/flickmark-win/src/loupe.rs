@@ -236,4 +236,168 @@ mod tests {
         );
         assert_eq!(caption(&bgra, 3, origin, POINT { x: -1917, y: 1 }), None);
     }
+
+    /// The CI job that sets display scales names a folder in `FLICKMARK_LOUPE_IMAGES` and
+    /// uploads what this writes there, to see the loupe as a user does at each scale.
+    #[test]
+    #[ignore = "writes images for CI to upload"]
+    fn the_loupe_draws_into_an_image_at_each_scale() {
+        let folder = std::path::PathBuf::from(
+            std::env::var_os("FLICKMARK_LOUPE_IMAGES").expect("the job names a folder"),
+        );
+        std::fs::create_dir_all(&folder).unwrap();
+        for percent in [100, 150, 200] {
+            #[expect(clippy::cast_precision_loss, reason = "a percentage fits in f32")]
+            let scale = percent as f32 / 100.0;
+            let drawn = drawn::loupe(scale, POINT { x: 1380, y: 540 }).unwrap();
+            std::fs::write(folder.join(format!("loupe-{percent}.bmp")), drawn).unwrap();
+        }
+    }
+
+    mod drawn {
+        use std::ptr;
+
+        use windows::Win32::Graphics::Direct2D::Common::{
+            D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_PIXEL_FORMAT,
+        };
+        use windows::Win32::Graphics::Direct2D::{
+            D2D1_BITMAP_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES, ID2D1DCRenderTarget,
+        };
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+        use windows::Win32::Graphics::Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
+            DIB_RGB_COLORS, DeleteDC, DeleteObject, SelectObject,
+        };
+        use windows::core::Interface;
+
+        use super::*;
+        use crate::render_target::factory;
+
+        /// The monitor the loupe is drawn on: 600 pixels square at the right of a 1080p
+        /// desktop, so the caption shows four-digit coordinates.
+        const MONITOR: RECT = RECT {
+            left: 1320,
+            top: 480,
+            right: 1920,
+            bottom: 1080,
+        };
+        const SIDE: i32 = 600;
+
+        /// A frozen capture of small squares whose colour changes across it, so each zoomed
+        /// pixel and the colour under the pointer can be told apart.
+        fn capture() -> Vec<u8> {
+            (0..SIDE * SIDE)
+                .flat_map(|index| {
+                    let (x, y) = (index % SIDE, index / SIDE);
+                    let square = if (x / 4 + y / 4) % 2 == 0 { 0x30 } else { 0xD0 };
+                    let low = |value: i32| u8::try_from(value % 256).expect("a byte");
+                    [low(x * 3), low(y * 3), square, 0xFF]
+                })
+                .collect()
+        }
+
+        /// The loupe for a pointer `at` over [`capture`] at `scale`, as a 32-bit BMP file.
+        pub(super) fn loupe(scale: f32, at: POINT) -> windows::core::Result<Vec<u8>> {
+            let frozen_pixels = capture();
+            let format = D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_IGNORE,
+            };
+            let header = BITMAPINFOHEADER {
+                biSize: crate::struct_size::<BITMAPINFOHEADER>(),
+                biWidth: SIDE,
+                biHeight: -SIDE,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            };
+            let info = BITMAPINFO {
+                bmiHeader: header,
+                ..Default::default()
+            };
+            let side = SIDE.unsigned_abs();
+            let bitmap_properties = D2D1_BITMAP_PROPERTIES {
+                pixelFormat: format,
+                dpiX: 96.0,
+                dpiY: 96.0,
+            };
+            // SAFETY: the DC and DIB are made, drawn into, read and freed here on this thread;
+            // `bits` points at the DIB's SIDE * SIDE * 4 bytes while it is alive, and the
+            // capture outlives CreateBitmap, which copies it.
+            unsafe {
+                let dc = CreateCompatibleDC(None);
+                let mut bits = ptr::null_mut();
+                let dib = CreateDIBSection(
+                    Some(dc),
+                    &raw const info,
+                    DIB_RGB_COLORS,
+                    &raw mut bits,
+                    None,
+                    0,
+                )?;
+                let previous = SelectObject(dc, dib.into());
+                let properties = D2D1_RENDER_TARGET_PROPERTIES {
+                    pixelFormat: format,
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    ..Default::default()
+                };
+                let target: ID2D1DCRenderTarget =
+                    factory()?.CreateDCRenderTarget(&raw const properties)?;
+                let whole = RECT {
+                    left: 0,
+                    top: 0,
+                    right: SIDE,
+                    bottom: SIDE,
+                };
+                target.BindDC(dc, &raw const whole)?;
+                let frozen = target.CreateBitmap(
+                    D2D_SIZE_U {
+                        width: side,
+                        height: side,
+                    },
+                    Some(frozen_pixels.as_ptr().cast()),
+                    side * 4,
+                    &raw const bitmap_properties,
+                )?;
+                let target: ID2D1RenderTarget = target.cast()?;
+                let paint = Paint::new(&target, frozen_pixels, MONITOR, scale, &Palette::of(None))?;
+                target.BeginDraw();
+                target.DrawBitmap(
+                    &frozen,
+                    None,
+                    1.0,
+                    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                    None,
+                );
+                paint.draw(&target, &frozen, at);
+                target.EndDraw(None, None)?;
+                let length = usize::try_from(side * side * 4).expect("an image fits in memory");
+                let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), length).to_vec();
+                SelectObject(dc, previous);
+                let freed = DeleteObject(dib.into()).as_bool() && DeleteDC(dc).as_bool();
+                debug_assert!(freed, "the DIB and its DC are freed once");
+                Ok(bmp(&pixels))
+            }
+        }
+
+        /// A BMP file of SIDE x SIDE top-down BGRA `pixels`.
+        fn bmp(pixels: &[u8]) -> Vec<u8> {
+            let size = |bytes: usize| u32::try_from(bytes).expect("a BMP under 4 GB");
+            let mut file = Vec::with_capacity(54 + pixels.len());
+            file.extend_from_slice(b"BM");
+            file.extend_from_slice(&size(54 + pixels.len()).to_le_bytes());
+            file.extend_from_slice(&[0; 4]);
+            file.extend_from_slice(&54_u32.to_le_bytes());
+            file.extend_from_slice(&40_u32.to_le_bytes());
+            file.extend_from_slice(&SIDE.to_le_bytes());
+            file.extend_from_slice(&(-SIDE).to_le_bytes());
+            file.extend_from_slice(&1_u16.to_le_bytes());
+            file.extend_from_slice(&32_u16.to_le_bytes());
+            file.extend_from_slice(&[0; 24]);
+            file.extend_from_slice(pixels);
+            file
+        }
+    }
 }
