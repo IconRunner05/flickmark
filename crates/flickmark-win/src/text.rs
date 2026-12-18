@@ -147,9 +147,9 @@ impl TextStyle {
             collection
                 .GetFontFamily(index)?
                 .GetFirstMatchingFont(
-                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    DWRITE_FONT_STYLE_NORMAL,
+                    self.format.GetFontWeight(),
+                    self.format.GetFontStretch(),
+                    self.format.GetFontStyle(),
                 )?
                 .GetMetrics(&raw mut metrics);
             self.format.GetFontSize()
