@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use flickmark_core::{Document, Monitor, RectF, RgbaImage, TextMasks};
 use gpui::{
-    App, AppContext, Bounds, Pixels, Point, TitlebarOptions, Window, WindowBounds, WindowHandle,
-    WindowOptions, px, size,
+    App, AppContext, Bounds, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions,
+    px, size,
 };
 
 use super::{EditorView, Outputs};
@@ -130,7 +130,7 @@ fn window_options(
         .and_then(|monitor| {
             cx.displays()
                 .into_iter()
-                .find(|display| shows(display.visible_bounds().origin, monitor))
+                .find(|display| u64::from(display.id()) == monitor.display.0)
         })
         .or_else(|| cx.primary_display());
     let display_id = display.as_ref().map(|display| display.id());
@@ -159,16 +159,4 @@ fn window_options(
         window_background: surface.background(),
         ..WindowOptions::default()
     }
-}
-
-/// Whether a display whose work area starts at `origin`, in DIPs, is `monitor`: GPUI places a
-/// display's work area at its physical corner divided by its scale.
-fn shows(origin: Point<Pixels>, monitor: Monitor) -> bool {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "desktop coordinates are far below 2^24, where f32 stops being exact"
-    )]
-    let near =
-        |at: Pixels, physical: i32| (f32::from(at) - physical as f32 / monitor.scale).abs() < 0.5;
-    near(origin.x, monitor.work_area.left) && near(origin.y, monitor.work_area.top)
 }
