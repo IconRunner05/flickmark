@@ -39,6 +39,7 @@ pub struct Settings {
     pub looks: Looks,
     /// Words the user chose to ignore when spell checking.
     pub ignored_words: IgnoredWords,
+    pub capture_display_size: CaptureDisplaySize,
 }
 
 /// The image format Save writes.
@@ -90,6 +91,16 @@ pub enum ToolbarPosition {
     Top,
 }
 
+/// How large a capture shows in the editor at 100%.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CaptureDisplaySize {
+    /// The size it had on the monitor it was captured from.
+    #[default]
+    OnScreen,
+    /// One capture pixel to each pixel of the monitor the editor is on.
+    ActualPixels,
+}
+
 /// A part of the settings file that was not used, so its default applies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsProblem {
@@ -115,6 +126,7 @@ impl Default for Settings {
             hotkeys: Hotkeys::default(),
             looks: Looks::default(),
             ignored_words: IgnoredWords::default(),
+            capture_display_size: CaptureDisplaySize::default(),
         }
     }
 }
@@ -210,6 +222,13 @@ impl Settings {
             hotkeys: reader.hotkeys(defaults.hotkeys),
             looks: reader.looks(),
             ignored_words: reader.ignored_words(),
+            capture_display_size: reader
+                .read("capture_display_size", |value| match value.as_str()? {
+                    "on_screen" => Some(CaptureDisplaySize::OnScreen),
+                    "actual_pixels" => Some(CaptureDisplaySize::ActualPixels),
+                    _ => None,
+                })
+                .unwrap_or(defaults.capture_display_size),
         };
         (settings, reader.problems)
     }
@@ -239,6 +258,11 @@ impl Settings {
         table.insert("save_format".into(), save_format.into());
         table.insert("after_capture".into(), after_capture.into());
         table.insert("toolbar_position".into(), toolbar_position.into());
+        let capture_display_size = match self.capture_display_size {
+            CaptureDisplaySize::OnScreen => "on_screen",
+            CaptureDisplaySize::ActualPixels => "actual_pixels",
+        };
+        table.insert("capture_display_size".into(), capture_display_size.into());
         table.insert("show_thumbnail".into(), self.show_thumbnail.into());
         table.insert(
             "thumbnail_ms".into(),
@@ -384,6 +408,7 @@ mod tests {
         assert_eq!(settings.save_format, SaveFormat::Png);
         assert_eq!(settings.after_capture, AfterCapture::ShowToolbar);
         assert_eq!(settings.toolbar_position, ToolbarPosition::Bottom);
+        assert_eq!(settings.capture_display_size, CaptureDisplaySize::OnScreen);
         assert!(settings.show_thumbnail);
         assert_eq!(settings.hotkeys.region, hotkey("PrtSc"));
         assert_eq!(settings.hotkeys.last_region, hotkey("Shift+PrtSc"));
@@ -412,11 +437,13 @@ mod tests {
     #[test]
     fn an_invalid_value_falls_back_to_its_default_and_is_reported() {
         let text = "save_format = \"gif\"\nshow_pointer = \"yes\"\nstart_with_windows = true\n\
+                    capture_display_size = \"huge\"\n\
                     [hotkeys]\nregion = \"Ctrl+Ctrl+4\"\nwindow = \"Win+W\"\n";
         let (settings, problems) = Settings::from_toml(text.as_bytes());
 
         assert_eq!(settings.save_format, SaveFormat::Png);
         assert!(!settings.show_pointer);
+        assert_eq!(settings.capture_display_size, CaptureDisplaySize::OnScreen);
         assert_eq!(settings.hotkeys.region, hotkey("PrtSc"));
         assert_eq!(settings.hotkeys.window, hotkey("Win+W"));
         let keys: Vec<_> = problems
@@ -426,7 +453,15 @@ mod tests {
                 SettingsProblem::TooLarge { .. } | SettingsProblem::Unreadable => "",
             })
             .collect();
-        assert_eq!(keys, ["save_format", "show_pointer", "hotkeys.region"]);
+        assert_eq!(
+            keys,
+            [
+                "save_format",
+                "show_pointer",
+                "hotkeys.region",
+                "capture_display_size"
+            ]
+        );
     }
 
     #[test]
@@ -504,6 +539,7 @@ mod tests {
             },
             looks: Looks::default(),
             ignored_words: spelling::tests::full(),
+            capture_display_size: CaptureDisplaySize::ActualPixels,
         };
         let (read_back, problems) = Settings::from_toml(settings.to_toml().as_bytes());
         assert_eq!(problems, []);
@@ -612,14 +648,16 @@ mod tests {
         save_format = \"jpg\"\nafter_capture = \"copy\"\nshow_thumbnail = false\n\
         thumbnail_ms = 8000\nshow_pointer = true\nremember_last_selection = true\n\
         ignored_spellings = ['teh', 'don\u{2019}t']\n\
+        capture_display_size = \"actual_pixels\"\n\
         [hotkeys]\nregion = \"Ctrl+Shift+4\"\nlast_region = \"Shift+PrtSc\"\n\
         full_screen = \"Ctrl+PrtSc\"\nwindow = \"Alt+F24\"\ncapture_panel = \"Win+5\"\n\
         [looks]\ncolor = \"#007AFF\"\n[looks.rectangle]\nstroke_width = 8\nfill = \"filled\"\n\
         border = true\nborder_width = 6\n[looks.text]\ntext_size = 36.5\nalignment = \"top-center\"\n\
         [looks.bubble]\nalignment = \"bottom-right\"\n[looks.redact]\nstrength = 64\n";
 
-    const KEYS: [&str; 14] = [
+    const KEYS: [&str; 15] = [
         spelling::KEY,
+        "capture_display_size",
         "save_folder",
         "save_format",
         "after_capture",
@@ -700,6 +738,10 @@ mod tests {
         let (settings, problems) = Settings::from_toml(EVERY_SETTING.as_bytes());
         assert_eq!(problems, []);
         assert_eq!(settings.save_format, SaveFormat::Jpg);
+        assert_eq!(
+            settings.capture_display_size,
+            CaptureDisplaySize::ActualPixels
+        );
         assert_eq!(settings.hotkeys.capture_panel, hotkey("Win+5"));
         assert_eq!(
             settings.looks.look(Tool::Rectangle).style().stroke_width,
