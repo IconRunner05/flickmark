@@ -3,7 +3,15 @@
 
 use std::time::Duration;
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Devices::Display::{
+    DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    DISPLAYCONFIG_DEVICE_INFO_TYPE, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME, DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo,
+    GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
+};
+use windows::Win32::Foundation::{
+    ERROR_SUCCESS, HWND, LPARAM, LRESULT, LUID, POINT, WIN32_ERROR, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CDS_TYPE, ChangeDisplaySettingsW, DEVMODEW,
     DIB_RGB_COLORS, DISP_CHANGE_SUCCESSFUL, DM_PELSHEIGHT, DM_PELSWIDTH, EndPaint,
@@ -20,10 +28,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-use super::{FULL_SCREEN, press, pump_messages, within};
+use super::{FULL_SCREEN, Monitor, monitors, press, pump_messages, within};
 use crate::Error;
 use crate::capture::monitor_dpi;
 use crate::struct_size;
+use crate::text_before_nul;
 
 const PATTERN_CLASS: PCWSTR = w!("FlickmarkFieldTestPattern");
 /// Where the pattern sits on the primary monitor, in physical pixels.
@@ -45,6 +54,42 @@ pub enum DpiRunError {
     ScaleRefused(#[source] windows::core::Error),
     #[error("the primary monitor is at {found:?} dpi, not {expected}")]
     ScaleNotReached { expected: u32, found: Option<u32> },
+    #[error("the desktop has {found} monitors, not {expected}")]
+    MonitorsMissing { expected: usize, found: usize },
+    #[error("Windows could not list the monitors: {0}")]
+    MonitorsUnlisted(Error),
+    #[error("no active display source is {0}")]
+    NoSuchMonitor(String),
+    #[error("the dpi of {device} could not be read: {error}")]
+    DpiUnread {
+        device: String,
+        error: windows::core::Error,
+    },
+    #[error("Windows refused the display configuration call {call} ({code})")]
+    DisplayConfig { call: &'static str, code: i32 },
+    #[error("{device} is at {found} dpi, not one of the scale steps")]
+    UnknownStep { device: String, found: u32 },
+    #[error("{dpi} dpi is not a scale step {device} offers ({min} to {max} from its recommended)")]
+    ScaleOutOfReach {
+        device: String,
+        dpi: u32,
+        min: i32,
+        max: i32,
+    },
+    #[error(
+        "{device} is at {found} dpi, not {expected}, after asking for step {asked} from {before} dpi \
+         (Windows offered {least} to {most}, now at {current})"
+    )]
+    MonitorScaleNotReached {
+        device: String,
+        expected: u32,
+        found: u32,
+        before: u32,
+        asked: i32,
+        least: i32,
+        current: i32,
+        most: i32,
+    },
     #[error("the pattern window could not be shown")]
     Pattern(#[source] Error),
     #[error("Ctrl+Shift+7 was refused by SendInput")]
@@ -102,6 +147,212 @@ pub fn set_scale(width: u32, height: u32, step: i32, dpi: u32) -> Result<(), Dpi
         });
     }
     Ok(())
+}
+
+/// The scales Windows offers a monitor, in dpi, from 100% up.
+const SCALE_STEPS: [u32; 12] = [96, 120, 144, 168, 192, 216, 240, 288, 336, 384, 432, 480];
+
+/// The source's scale request, as `DisplayConfigGetDeviceInfo` answers it: steps of
+/// [`SCALE_STEPS`] relative to the scale Windows recommends for the monitor.
+#[repr(C)]
+#[derive(Default)]
+struct SourceScaleGet {
+    header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    least: i32,
+    current: i32,
+    most: i32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct SourceScaleSet {
+    header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    relative: i32,
+}
+
+/// Undocumented request types the Display settings page uses to read and set one
+/// display's scale. Field-test tooling only: nothing in flickmark.exe calls them.
+const GET_SOURCE_SCALE: DISPLAYCONFIG_DEVICE_INFO_TYPE = DISPLAYCONFIG_DEVICE_INFO_TYPE(-3);
+const SET_SOURCE_SCALE: DISPLAYCONFIG_DEVICE_INFO_TYPE = DISPLAYCONFIG_DEVICE_INFO_TYPE(-4);
+
+/// The desktop's monitors once it has `count` of them, waiting for a display driver that
+/// adds one.
+///
+/// # Errors
+///
+/// [`DpiRunError::MonitorsMissing`] if the count is not reached in time, or
+/// [`DpiRunError::MonitorsUnlisted`] if the last try to list them failed.
+pub fn wait_for_monitors(count: usize) -> Result<Vec<Monitor>, DpiRunError> {
+    physical_pixels()?;
+    let mut last = monitors();
+    within(TIMEOUT, || {
+        last = monitors();
+        last.as_ref().is_ok_and(|found| found.len() == count)
+    });
+    match last {
+        Ok(found) if found.len() == count => Ok(found),
+        Ok(found) => Err(DpiRunError::MonitorsMissing {
+            expected: count,
+            found: found.len(),
+        }),
+        Err(error) => Err(DpiRunError::MonitorsUnlisted(error)),
+    }
+}
+
+/// Sets the monitor whose GDI device name is `device` to `dpi`, and waits for it to read
+/// `dpi`. Unlike [`set_scale`] it reaches any monitor, not only the primary.
+///
+/// # Errors
+///
+/// The first [`DpiRunError`] met.
+pub fn set_monitor_scale(device: &str, dpi: u32) -> Result<(), DpiRunError> {
+    physical_pixels()?;
+    let source = display_source(device)?;
+    let mut scale = SourceScaleGet {
+        header: header(GET_SOURCE_SCALE, struct_size::<SourceScaleGet>(), source),
+        ..Default::default()
+    };
+    // SAFETY: `scale` starts with its header, whose size is the whole packet.
+    let code = unsafe { DisplayConfigGetDeviceInfo(&raw mut scale.header) };
+    if code != 0 {
+        return Err(DpiRunError::DisplayConfig {
+            call: "get scale",
+            code,
+        });
+    }
+    let before = monitor_named(device)?;
+    let step_of = |dpi| {
+        SCALE_STEPS
+            .iter()
+            .zip(0..)
+            .find_map(|(&step, index)| (step == dpi).then_some(index))
+    };
+    let Some(now) = step_of(before) else {
+        return Err(DpiRunError::UnknownStep {
+            device: device.to_owned(),
+            found: before,
+        });
+    };
+    let recommended: i32 = now - scale.current;
+    let relative = step_of(dpi)
+        .map(|step| step - recommended)
+        .filter(|relative| (scale.least..=scale.most).contains(relative))
+        .ok_or(DpiRunError::ScaleOutOfReach {
+            device: device.to_owned(),
+            dpi,
+            min: scale.least,
+            max: scale.most,
+        })?;
+    let request = SourceScaleSet {
+        header: header(SET_SOURCE_SCALE, struct_size::<SourceScaleSet>(), source),
+        relative,
+    };
+    // SAFETY: `request` starts with its header, whose size is the whole packet.
+    let code = unsafe { DisplayConfigSetDeviceInfo(&raw const request.header) };
+    if code != 0 {
+        return Err(DpiRunError::DisplayConfig {
+            call: "set scale",
+            code,
+        });
+    }
+    let mut last = Ok(before);
+    within(TIMEOUT, || {
+        last = monitor_named(device);
+        matches!(last, Ok(found) if found == dpi)
+    });
+    match last? {
+        found if found == dpi => Ok(()),
+        found => Err(DpiRunError::MonitorScaleNotReached {
+            device: device.to_owned(),
+            expected: dpi,
+            found,
+            before,
+            asked: relative,
+            least: scale.least,
+            current: scale.current,
+            most: scale.most,
+        }),
+    }
+}
+
+fn header(
+    kind: DISPLAYCONFIG_DEVICE_INFO_TYPE,
+    size: u32,
+    (adapter_id, id): (LUID, u32),
+) -> DISPLAYCONFIG_DEVICE_INFO_HEADER {
+    DISPLAYCONFIG_DEVICE_INFO_HEADER {
+        r#type: kind,
+        size,
+        adapterId: adapter_id,
+        id,
+    }
+}
+
+/// The adapter and source id of the active display source named `device`.
+fn display_source(device: &str) -> Result<(LUID, u32), DpiRunError> {
+    let refused = |call, code: WIN32_ERROR| DpiRunError::DisplayConfig {
+        call,
+        code: code.0.cast_signed(),
+    };
+    let (mut path_count, mut mode_count) = (0, 0);
+    // SAFETY: both counts are writable locals.
+    let sized = unsafe {
+        GetDisplayConfigBufferSizes(
+            QDC_ONLY_ACTIVE_PATHS,
+            &raw mut path_count,
+            &raw mut mode_count,
+        )
+    };
+    if sized != ERROR_SUCCESS {
+        return Err(refused("buffer sizes", sized));
+    }
+    let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+    let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+    // SAFETY: each array holds the count passed beside it.
+    let queried = unsafe {
+        QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &raw mut path_count,
+            paths.as_mut_ptr(),
+            &raw mut mode_count,
+            modes.as_mut_ptr(),
+            None,
+        )
+    };
+    if queried != ERROR_SUCCESS {
+        return Err(refused("query", queried));
+    }
+    paths.truncate(path_count as usize);
+    paths
+        .iter()
+        .map(|path| (path.sourceInfo.adapterId, path.sourceInfo.id))
+        .find(|&source| {
+            let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+                header: header(
+                    DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                    struct_size::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>(),
+                    source,
+                ),
+                ..Default::default()
+            };
+            // SAFETY: `name` starts with its header, whose size is the whole packet.
+            let code = unsafe { DisplayConfigGetDeviceInfo(&raw mut name.header) };
+            code == 0 && text_before_nul(&name.viewGdiDeviceName) == device
+        })
+        .ok_or_else(|| DpiRunError::NoSuchMonitor(device.to_owned()))
+}
+
+fn monitor_named(device: &str) -> Result<u32, DpiRunError> {
+    monitors()
+        .map_err(DpiRunError::MonitorsUnlisted)?
+        .into_iter()
+        .find(|monitor| monitor.device == device)
+        .ok_or_else(|| DpiRunError::NoSuchMonitor(device.to_owned()))?
+        .dpi
+        .map_err(|error| DpiRunError::DpiUnread {
+            device: device.to_owned(),
+            error,
+        })
 }
 
 /// One step of the matrix at the scale [`set_scale`] left: checks the monitor still reads `dpi`, shows a

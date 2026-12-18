@@ -307,6 +307,13 @@ jobs:
     if: ${{ !inputs.tests_only }}
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      # Virtual Display Driver, MIT, release 26.12.3 (tag commit baae153a): the second monitor.
+      VDD_URL: https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip
+      VDD_SHA256: 9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066
+      # nefcon, MIT, release v1.21.1: creates the driver's root device, which pnputil cannot.
+      NEFCON_URL: https://github.com/nefarius/nefcon/releases/download/v1.21.1/nefcon_v1.21.1.zip
+      NEFCON_SHA256: 28292f4b1417484db6ad23c47ffc18ea99d3de3bdb3bbbe60c8ed11703a3780a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -378,4 +385,54 @@ jobs:
           target/x86_64-pc-windows-msvc/release/flickmark-fieldtest.exe --copies-while-watched 20 "$run/flickmark.log" || status=1
           stop
           exit "$status"
+
+      # The two-monitor steps run after a failed single-monitor step too: they test other things.
+      - name: Download the display driver and nefcon at their pinned hashes
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          target/x86_64-pc-windows-msvc/release/flickmark-fieldtest.exe --monitors 1
+          curl -fsSL -o vdd.zip "$VDD_URL"
+          curl -fsSL -o nefcon.zip "$NEFCON_URL"
+          printf '%s  vdd.zip\n%s  nefcon.zip\n' "$VDD_SHA256" "$NEFCON_SHA256" | sha256sum -c
+
+      - name: Trust the driver's publisher and install it
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive vdd.zip -DestinationPath vdd
+          Expand-Archive nefcon.zip -DestinationPath nefcon
+          # The driver is signed by SignPath Foundation, not Microsoft: without its
+          # publisher trusted, the install would wait on a prompt nobody answers.
+          $certificates = [Security.Cryptography.X509Certificates.X509Certificate2Collection]::new()
+          $certificates.Import((Resolve-Path vdd/MttVDD.cat).Path)
+          $store = [Security.Cryptography.X509Certificates.X509Store]::new('TrustedPublisher', 'LocalMachine')
+          $store.Open('ReadWrite')
+          $store.AddRange($certificates)
+          $store.Close()
+          $certificates | Format-Table Subject, Thumbprint
+          New-Item -ItemType Directory -Force C:\VirtualDisplayDriver | Out-Null
+          Copy-Item vdd/vdd_settings.xml C:\VirtualDisplayDriver\vdd_settings.xml
+          & nefcon\x64\nefconc.exe install vdd\MttVDD.inf 'Root\MttVDD'
+          $installed = $LASTEXITCODE
+          pnputil /enum-devices /class Display
+          # 3010 asks for a reboot; the next step says whether the monitor came anyway.
+          if ($installed -ne 0 -and $installed -ne 3010) { exit $installed }
+          exit 0
+
+      - name: Two monitors at two scales
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          fieldtest=target/x86_64-pc-windows-msvc/release/flickmark-fieldtest.exe
+          $fieldtest --monitors 2
+          second=$($fieldtest --monitors 2 | awk '$3 != "0,0" { print $1 }')
+          echo "second monitor: $second"
+          # The primary at full HD with no override: its own scale then reaches 175%. The
+          # override is system-wide and would move the second monitor with it.
+          $fieldtest --set-scale 1920 1080 0 96
+          $fieldtest --set-monitor-scale '\\.\DISPLAY1' 168
+          $fieldtest --set-monitor-scale "$second" 120
+          $fieldtest --monitors 2
 

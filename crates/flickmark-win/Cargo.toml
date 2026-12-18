@@ -50,7 +50,8 @@ windows = { version = "0.62.2", features = ["Win32_Storage_Xps"] }
 [features]
 # What the UI Automation tests read; never in flickmark.exe.
 ui-automation-test = []
-field-test = []
+# The display configuration calls the DPI matrix sets one monitor's scale with.
+field-test = ["windows/Win32_Devices_Display"]
 # What the text drift test measures with; never in flickmark.exe.
 drift-test = []
 

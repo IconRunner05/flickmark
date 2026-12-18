@@ -11,7 +11,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use flickmark_editor::{BenchReport, bench};
-use flickmark_win::field_test::dpi::{copy_at_scale, set_scale};
+use flickmark_win::field_test::dpi::{
+    copy_at_scale, set_monitor_scale, set_scale, wait_for_monitors,
+};
 use flickmark_win::field_test::{
     copies_while_watched, edit_and_close, exit_running_tray, monitors, open_and_cancel_full_screen,
     open_and_cancel_overlays,
@@ -86,6 +88,10 @@ fn main() {
             }
             return;
         }
+        [_, flag, count] if flag == "--monitors" => std::process::exit(print_monitors(count)),
+        [_, flag, device, dpi] if flag == "--set-monitor-scale" => {
+            std::process::exit(scale_monitor(device, dpi))
+        }
         [_, flag, width, height, dpi, log] if flag == "--copy-at-scale" => {
             let (Ok(width), Ok(height), Ok(dpi)) = (width.parse(), height.parse(), dpi.parse())
             else {
@@ -108,6 +114,7 @@ fn main() {
                  | --budgets [--runner] [--exe EXE] [--idle LOG] [--overlays LOG] \
                  [--copy COPY_OUTPUT] [--bench REPORT] \
                  | --set-scale WIDTH HEIGHT STEP DPI | --copy-at-scale WIDTH HEIGHT DPI LOG \
+                 | --monitors COUNT | --set-monitor-scale DEVICE DPI \
                  | --copies-while-watched COUNT LOG"
             );
             std::process::exit(2);
@@ -213,6 +220,52 @@ fn print_entered() -> i32 {
             1
         }
     }
+}
+
+/// Waits for the desktop to have `count` monitors, then prints one line for each: its device,
+/// size, top-left corner and dpi. The primary is the one at `0,0`. Returns the exit code.
+fn print_monitors(count: &str) -> i32 {
+    let Ok(count) = count.parse() else {
+        eprintln!("--monitors takes a count, not {count:?}");
+        return 2;
+    };
+    match wait_for_monitors(count) {
+        Ok(monitors) => {
+            for monitor in monitors {
+                let bounds = monitor.bounds;
+                let dpi = monitor
+                    .dpi
+                    .map_or_else(|error| format!("dpi error: {error}"), |dpi| dpi.to_string());
+                println!(
+                    "{} {}x{} {},{} {dpi}",
+                    monitor.device,
+                    bounds.right - bounds.left,
+                    bounds.bottom - bounds.top,
+                    bounds.left,
+                    bounds.top,
+                );
+            }
+            0
+        }
+        Err(error) => {
+            eprintln!("FAIL: {error}");
+            1
+        }
+    }
+}
+
+/// Sets the monitor named `device` to `dpi`. Returns the exit code.
+fn scale_monitor(device: &str, dpi: &str) -> i32 {
+    let Ok(dpi) = dpi.parse() else {
+        eprintln!("--set-monitor-scale takes DEVICE DPI, not {dpi:?} for DPI");
+        return 2;
+    };
+    if let Err(error) = set_monitor_scale(device, dpi) {
+        eprintln!("FAIL at {dpi} dpi on {device}: {error}");
+        return 1;
+    }
+    println!("{device} reads {dpi} dpi");
+    0
 }
 
 /// Starts this exe with `--entered` [`SPLIT_STARTS`] times and prints, for each, how
