@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use flickmark_core::{DeliveryError, Point, RgbaImage, SavingOff};
+use flickmark_core::{DeliveryError, Monitor, Point, RgbaImage, SavingOff};
 use flickmark_editor::{App, EditorWindow, Outputs};
 use flickmark_win::accessibility::{
     ControlKind, Element, controls_in_own_windows, drag, point_in, wait_for_container,
@@ -59,10 +59,20 @@ pub fn open_editor(
     capture: RgbaImage,
     on_first_frame: impl FnOnce(Instant) + 'static,
 ) -> Result<EditorWindow, flickmark_editor::Error> {
+    open_editor_from(cx, capture, None, on_first_frame)
+}
+
+/// Opens an editor on `capture`, taken on `monitor`, whose Copy and Save always fail.
+pub fn open_editor_from(
+    cx: &mut App,
+    capture: RgbaImage,
+    monitor: Option<Monitor>,
+    on_first_frame: impl FnOnce(Instant) + 'static,
+) -> Result<EditorWindow, flickmark_editor::Error> {
     flickmark_editor::open(
         cx,
         capture,
-        None,
+        monitor,
         Outputs::new(
             |_, _| Err(DeliveryError::ClipboardBusy),
             || Ok((PathBuf::new(), String::new())),

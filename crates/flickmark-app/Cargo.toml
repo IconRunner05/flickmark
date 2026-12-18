@@ -50,6 +50,10 @@ name = "expand_collapse"
 harness = false
 
 [[test]]
+name = "capture_display_size"
+harness = false
+
+[[test]]
 name = "spelling_typed"
 harness = false
 

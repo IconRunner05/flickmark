@@ -177,6 +177,10 @@ fn started(
     use_spelling(cx, &session);
     let reader = Rc::clone(&session);
     flickmark_editor::follow_window_surface(cx, move || window_surface(&reader));
+    let reader = Rc::clone(&session);
+    flickmark_editor::follow_capture_display_size(cx, move || {
+        reader.settings.borrow().capture_display_size
+    });
     // Read once; unread, tooltips keep GPUI's delay.
     match flickmark_win::hover_time() {
         Ok(hover) => flickmark_editor::follow_hover_time(cx, hover),
