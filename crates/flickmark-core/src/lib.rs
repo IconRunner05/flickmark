@@ -65,7 +65,7 @@ pub use selection::{
     shape_at,
 };
 pub use settings::{
-    AfterCapture, Hotkey, HotkeyAction, HotkeyRefusal, Hotkeys, IgnoredWords, Key,
+    AfterCapture, Hotkey, HotkeyAction, HotkeyRefusal, Hotkeys, IgnoreRefusal, IgnoredWords, Key,
     MAX_SETTINGS_BYTES, Modifiers, SaveFormat, Settings, SettingsProblem, ToolbarPosition,
 };
 pub use settings_change::{Applied, SettingsNotice, SettingsSaveError, settings_notice};

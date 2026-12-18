@@ -8,7 +8,7 @@ mod looks;
 mod spelling;
 
 pub use hotkeys::{Hotkey, HotkeyAction, HotkeyRefusal, Hotkeys, Key, Modifiers};
-pub use spelling::IgnoredWords;
+pub use spelling::{IgnoreRefusal, IgnoredWords};
 
 /// The largest settings file read, in bytes.
 pub const MAX_SETTINGS_BYTES: usize = 64 * 1024;

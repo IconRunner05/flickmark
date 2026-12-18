@@ -18,11 +18,41 @@ pub(super) const MAX_LIST_BYTES: usize = MAX_WORDS * (MAX_WORD_BYTES + 4);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IgnoredWords(Vec<String>);
 
+/// Why a word cannot be added to the ignored words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IgnoreRefusal {
+    /// Empty, too long once lower-cased, or holding something other than letters, apostrophes
+    /// and hyphens.
+    NotAWord,
+    /// The list already holds as many words as it can.
+    Full,
+}
+
 impl IgnoredWords {
     /// Whether `word` is in the list, in any case.
     #[must_use]
     pub fn contains(&self, word: &str) -> bool {
         self.0.contains(&word.to_lowercase())
+    }
+
+    /// The list with `word` added, lower-cased, after the words already in it; the same list if
+    /// `word` is already in it in any case.
+    ///
+    /// # Errors
+    ///
+    /// [`IgnoreRefusal::NotAWord`] for a word the list cannot keep, and [`IgnoreRefusal::Full`]
+    /// for a new word once the list is full.
+    pub fn with(&self, word: &str) -> Result<Self, IgnoreRefusal> {
+        let word = entry(word).ok_or(IgnoreRefusal::NotAWord)?;
+        if self.0.contains(&word) {
+            return Ok(self.clone());
+        }
+        if self.0.len() == MAX_WORDS {
+            return Err(IgnoreRefusal::Full);
+        }
+        let mut words = self.0.clone();
+        words.push(word);
+        Ok(Self(words))
     }
 }
 
@@ -118,6 +148,21 @@ pub(in crate::settings) mod tests {
         let list = format!("[{}, 'more']", list.join(", "));
         let (words, problems) = read(&list);
         assert_eq!((words, problems), (full(), invalid()));
+    }
+
+    #[test]
+    fn ignoring_a_word_adds_it_lower_cased_once_and_refuses_a_non_word_or_a_new_word_when_full() {
+        let words = IgnoredWords::default().with("Teh").unwrap();
+        assert_eq!(words.0, ["teh"]);
+        assert_eq!(words.with("TEH"), Ok(words.clone()));
+        assert_eq!(
+            words.with("don\u{2019}t").unwrap().0,
+            ["teh", "don\u{2019}t"]
+        );
+        assert_eq!(words.with("abc1"), Err(IgnoreRefusal::NotAWord));
+        let full = full();
+        assert_eq!(full.with("more"), Err(IgnoreRefusal::Full));
+        assert_eq!(full.with(&full.0[0].to_ascii_uppercase()), Ok(full.clone()));
     }
 
     #[test]
