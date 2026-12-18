@@ -5,16 +5,18 @@ use crate::thumbnail_layout::ThumbnailStay;
 
 mod hotkeys;
 mod looks;
+mod spelling;
 
 pub use hotkeys::{Hotkey, HotkeyAction, HotkeyRefusal, Hotkeys, Key, Modifiers};
+pub use spelling::IgnoredWords;
 
 /// The largest settings file read, in bytes.
 pub const MAX_SETTINGS_BYTES: usize = 64 * 1024;
 
 /// The longest `save_folder` read, in UTF-8 bytes: written back with every other setting at its
-/// longest and every byte escaped (`\u001F`, 6 bytes), the file stays within
-/// [`MAX_SETTINGS_BYTES`].
-const MAX_SAVE_FOLDER_BYTES: usize = (MAX_SETTINGS_BYTES - 2048) / 6;
+/// longest, a full list of ignored words, and every byte escaped (`\u001F`, 6 bytes), the file
+/// stays within [`MAX_SETTINGS_BYTES`].
+const MAX_SAVE_FOLDER_BYTES: usize = (MAX_SETTINGS_BYTES - 2048 - spelling::MAX_LIST_BYTES) / 6;
 
 // A folder within the limit is also within Windows' 32,767-unit path limit.
 const _: () = assert!(MAX_SAVE_FOLDER_BYTES <= 32_767);
@@ -35,6 +37,8 @@ pub struct Settings {
     pub hotkeys: Hotkeys,
     /// How each tool draws, as the property strip last set it.
     pub looks: Looks,
+    /// Words the user chose to ignore when spell checking.
+    pub ignored_words: IgnoredWords,
 }
 
 /// The image format Save writes.
@@ -110,6 +114,7 @@ impl Default for Settings {
             remember_last_selection: false,
             hotkeys: Hotkeys::default(),
             looks: Looks::default(),
+            ignored_words: IgnoredWords::default(),
         }
     }
 }
@@ -204,6 +209,7 @@ impl Settings {
                 .unwrap_or(defaults.remember_last_selection),
             hotkeys: reader.hotkeys(defaults.hotkeys),
             looks: reader.looks(),
+            ignored_words: reader.ignored_words(),
         };
         (settings, reader.problems)
     }
@@ -247,6 +253,10 @@ impl Settings {
         let looks = looks::table(&self.looks);
         if !looks.is_empty() {
             table.insert("looks".into(), looks.into());
+        }
+        let ignored_words = spelling::array(&self.ignored_words);
+        if !ignored_words.is_empty() {
+            table.insert(spelling::KEY.into(), ignored_words.into());
         }
         table.to_string()
     }
@@ -493,6 +503,7 @@ mod tests {
                 ..Hotkeys::default()
             },
             looks: Looks::default(),
+            ignored_words: spelling::tests::full(),
         };
         let (read_back, problems) = Settings::from_toml(settings.to_toml().as_bytes());
         assert_eq!(problems, []);
@@ -571,6 +582,7 @@ mod tests {
                 capture_panel: longest,
             },
             looks: looks::tests::largest(),
+            ignored_words: spelling::tests::full(),
             ..Settings::default()
         };
         let written = largest.to_toml();
@@ -599,13 +611,15 @@ mod tests {
     const EVERY_SETTING: &str = "save_folder = 'D:\\Shots\\Bildschirmfotos \u{1F4F7}'\n\
         save_format = \"jpg\"\nafter_capture = \"copy\"\nshow_thumbnail = false\n\
         thumbnail_ms = 8000\nshow_pointer = true\nremember_last_selection = true\n\
+        ignored_spellings = ['teh', 'don\u{2019}t']\n\
         [hotkeys]\nregion = \"Ctrl+Shift+4\"\nlast_region = \"Shift+PrtSc\"\n\
         full_screen = \"Ctrl+PrtSc\"\nwindow = \"Alt+F24\"\ncapture_panel = \"Win+5\"\n\
         [looks]\ncolor = \"#007AFF\"\n[looks.rectangle]\nstroke_width = 8\nfill = \"filled\"\n\
         border = true\nborder_width = 6\n[looks.text]\ntext_size = 36.5\nalignment = \"top-center\"\n\
         [looks.bubble]\nalignment = \"bottom-right\"\n[looks.redact]\nstrength = 64\n";
 
-    const KEYS: [&str; 13] = [
+    const KEYS: [&str; 14] = [
+        spelling::KEY,
         "save_folder",
         "save_format",
         "after_capture",
