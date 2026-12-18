@@ -10,24 +10,36 @@ use crate::text::{Fonts, TextStyle};
 
 /// Physical pixels each captured pixel becomes.
 const ZOOM: i32 = 8;
-/// Captured pixels across the loupe; odd, so one sits in the middle under the pointer.
+/// Captured pixels across the loupe at 100%.
 const CELLS: i32 = 17;
-const SIZE: i32 = ZOOM * CELLS;
-/// DIPs between the pointer and the loupe, and the caption's text size and height.
+/// DIPs between the pointer and the loupe, and the caption's text size and the space above
+/// and below its two lines.
 const GAP: f32 = 24.0;
 const CAPTION_TEXT: f32 = 12.0;
-const CAPTION_HEIGHT: f32 = 22.0;
+const CAPTION_PADDING: f32 = 5.0;
 
-/// The captured pixels the loupe shows for a pointer `at`: `CELLS` square around it, moved
+/// Captured pixels across the loupe at `scale`: odd, so one sits in the middle under the
+/// pointer, and as many as keep the box in step with its caption's text.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "a scale is a few times one and the cells a few dozen"
+)]
+fn cells(scale: f32) -> i32 {
+    let half = ((CELLS / 2) as f32 * scale).round() as i32;
+    2 * half + 1
+}
+
+/// The captured pixels the loupe shows for a pointer `at`: `cells` square around it, moved
 /// inside `monitor` at its edges.
-pub(crate) fn source(at: POINT, monitor: RECT) -> RECT {
-    let left = (at.x - CELLS / 2).clamp(monitor.left, (monitor.right - CELLS).max(monitor.left));
-    let top = (at.y - CELLS / 2).clamp(monitor.top, (monitor.bottom - CELLS).max(monitor.top));
+pub(crate) fn source(at: POINT, monitor: RECT, cells: i32) -> RECT {
+    let left = (at.x - cells / 2).clamp(monitor.left, (monitor.right - cells).max(monitor.left));
+    let top = (at.y - cells / 2).clamp(monitor.top, (monitor.bottom - cells).max(monitor.top));
     RECT {
         left,
         top,
-        right: left + CELLS,
-        bottom: top + CELLS,
+        right: left + cells,
+        bottom: top + cells,
     }
 }
 
@@ -52,9 +64,9 @@ pub(crate) fn place(at: POINT, monitor: RECT, width: i32, height: i32, gap: i32)
     }
 }
 
-/// The pointer's desktop coordinates and the colour under it, from `bgra` rows `width`
-/// pixels wide whose first pixel is at `origin`.
-fn caption(bgra: &[u8], width: i32, origin: POINT, at: POINT) -> Option<String> {
+/// The pointer's desktop coordinates and, below them, the colour under it, from `bgra` rows
+/// `width` pixels wide whose first pixel is at `origin`.
+fn caption(bgra: &[u8], width: i32, origin: POINT, at: POINT) -> Option<[String; 2]> {
     let column = usize::try_from(at.x - origin.x).ok()?;
     let row = usize::try_from(at.y - origin.y).ok()?;
     let width = usize::try_from(width).ok()?;
@@ -62,10 +74,51 @@ fn caption(bgra: &[u8], width: i32, origin: POINT, at: POINT) -> Option<String> 
         return None;
     }
     let pixel = bgra.get((row * width + column) * 4..)?.get(..3)?;
-    Some(format!(
-        "{}, {}  #{:02X}{:02X}{:02X}",
-        at.x, at.y, pixel[2], pixel[1], pixel[0]
-    ))
+    Some([
+        format!("{}, {}", at.x, at.y),
+        format!("#{:02X}{:02X}{:02X}", pixel[2], pixel[1], pixel[0]),
+    ])
+}
+
+/// The band under the zoomed pixels that holds the caption's two lines, each centred.
+struct Caption {
+    text: TextStyle,
+    /// The height of one line of the text, in physical pixels.
+    line: f32,
+    padding: f32,
+}
+
+impl Caption {
+    fn new(scale: f32) -> windows::core::Result<Self> {
+        let text = Fonts::inter()?
+            .text_style(CAPTION_TEXT * scale)?
+            .centred()?;
+        let line = text.line_height()?.ceil();
+        Ok(Self {
+            text,
+            line,
+            padding: (CAPTION_PADDING * scale).round(),
+        })
+    }
+
+    /// The band's height: the two lines with the same space above and below them.
+    fn height(&self) -> f32 {
+        2.0 * (self.line + self.padding)
+    }
+
+    /// Where each line goes in a band whose top left is `left`, `top` and which is `width`
+    /// wide.
+    fn rows(&self, left: f32, top: f32, width: f32) -> [D2D_RECT_F; 2] {
+        [0.0, 1.0].map(|row| {
+            let top = top + self.padding + row * self.line;
+            D2D_RECT_F {
+                left,
+                top,
+                right: left + width,
+                bottom: top + self.line,
+            }
+        })
+    }
 }
 
 /// What one monitor's surface keeps to draw the loupe: its frozen pixels, for the colour.
@@ -73,7 +126,8 @@ pub(crate) struct Paint {
     bgra: Vec<u8>,
     monitor: RECT,
     scale: f32,
-    text: TextStyle,
+    cells: i32,
+    caption: Caption,
     material: ID2D1SolidColorBrush,
     grid: ID2D1SolidColorBrush,
     label: ID2D1SolidColorBrush,
@@ -96,7 +150,8 @@ impl Paint {
             bgra,
             monitor,
             scale,
-            text: Fonts::inter()?.text_style(CAPTION_TEXT * scale)?,
+            cells: cells(scale),
+            caption: Caption::new(scale)?,
             material: brush(&raw const palette.material)?,
             grid: brush(&raw const palette.hairline)?,
             label: brush(&raw const palette.label)?,
@@ -124,24 +179,25 @@ impl Paint {
         ) else {
             return;
         };
-        let caption_height = (CAPTION_HEIGHT * self.scale).round() as i32;
+        let (cells, size) = (self.cells, ZOOM * self.cells);
+        let band_height = self.caption.height() as i32;
         let gap = (GAP * self.scale).round() as i32;
-        let whole = place(at, self.monitor, SIZE, SIZE + caption_height, gap);
+        let whole = place(at, self.monitor, size, size + band_height, gap);
         let local = |x: i32, y: i32| ((x - origin.x) as f32, (y - origin.y) as f32);
         let (left, top) = local(whole.left, whole.top);
         let zoomed = D2D_RECT_F {
             left,
             top,
-            right: left + SIZE as f32,
-            bottom: top + SIZE as f32,
+            right: left + size as f32,
+            bottom: top + size as f32,
         };
-        let shown = source(at, self.monitor);
+        let shown = source(at, self.monitor, cells);
         let (source_left, source_top) = local(shown.left, shown.top);
         let from = D2D_RECT_F {
             left: source_left,
             top: source_top,
-            right: source_left + CELLS as f32,
-            bottom: source_top + CELLS as f32,
+            right: source_left + cells as f32,
+            bottom: source_top + cells as f32,
         };
         let under = D2D_RECT_F {
             left: zoomed.left + ((at.x - shown.left) * ZOOM) as f32,
@@ -153,7 +209,7 @@ impl Paint {
             left: zoomed.left,
             top: zoomed.bottom,
             right: zoomed.right,
-            bottom: zoomed.bottom + caption_height as f32,
+            bottom: zoomed.bottom + band_height as f32,
         };
         // SAFETY: the target, bitmap and brushes live for this call.
         unsafe {
@@ -164,7 +220,7 @@ impl Paint {
                 D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
                 Some(&raw const from),
             );
-            for line in 1..CELLS {
+            for line in 1..cells {
                 let offset = (line * ZOOM) as f32;
                 let column = D2D_RECT_F {
                     left: zoomed.left + offset,
@@ -183,7 +239,12 @@ impl Paint {
             target.DrawRectangle(&raw const zoomed, &self.grid, 1.0, None);
             target.FillRectangle(&raw const band, &self.material);
         }
-        self.text.draw(target, &caption, &band, &self.label);
+        let rows = self
+            .caption
+            .rows(band.left, band.top, band.right - band.left);
+        for (line, row) in caption.iter().zip(&rows) {
+            self.caption.text.draw(target, line, row, &self.label);
+        }
     }
 }
 
@@ -200,9 +261,9 @@ mod tests {
 
     #[test]
     fn the_loupe_shows_the_pixels_round_the_pointer_and_stays_on_its_monitor() {
-        let middle = source(POINT { x: -1000, y: 500 }, MONITOR);
+        let middle = source(POINT { x: -1000, y: 500 }, MONITOR, 17);
         assert_eq!((middle.left, middle.top), (-1008, 492));
-        let corner = source(POINT { x: -1, y: 1079 }, MONITOR);
+        let corner = source(POINT { x: -1, y: 1079 }, MONITOR, 17);
         assert_eq!((corner.right, corner.bottom), (0, 1080));
         let placed = place(POINT { x: -10, y: 1070 }, MONITOR, 136, 158, 24);
         assert!(placed.right <= 0 && placed.bottom <= 1080, "{placed:?}");
@@ -217,11 +278,43 @@ mod tests {
             right: 1920,
             bottom: 0,
         };
-        let corner = source(POINT { x: 0, y: -1080 }, above);
+        let corner = source(POINT { x: 0, y: -1080 }, above, 17);
         assert_eq!((corner.left, corner.top), (0, -1080));
         let placed = place(POINT { x: 10, y: -5 }, above, 136, 158, 24);
         assert_eq!(placed.top, -5 - 24 - 158);
         assert!(placed.bottom <= 0, "{placed:?}");
+    }
+
+    #[test]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "the box is a few hundred pixels"
+    )]
+    fn at_every_scale_each_caption_line_fits_the_box_and_the_band_pads_it_evenly() {
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5] {
+            let caption = Caption::new(scale).unwrap();
+            let width = (ZOOM * cells(scale)) as f32;
+            let rows = caption.rows(0.0, 0.0, width);
+            for (text, row) in ["-12345, -12345", "#888888"].iter().zip(&rows) {
+                let (wide, tall) = caption.text.measure(text).unwrap();
+                assert!(
+                    wide <= row.right - row.left && tall <= row.bottom - row.top,
+                    "{text:?} takes {wide} x {tall} in {row:?} at {scale}"
+                );
+            }
+            assert_eq!(
+                rows[0].top,
+                caption.height() - rows[1].bottom,
+                "the space above and below the lines at {scale}"
+            );
+        }
+    }
+
+    #[test]
+    fn at_every_scale_one_cell_sits_in_the_middle_under_the_pointer() {
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+            assert_eq!(cells(scale) % 2, 1, "{} cells at {scale}", cells(scale));
+        }
     }
 
     #[test]
@@ -231,8 +324,8 @@ mod tests {
         let origin = POINT { x: -1920, y: 0 };
         let at = POINT { x: -1918, y: 1 };
         assert_eq!(
-            caption(&bgra, 3, origin, at).as_deref(),
-            Some("-1918, 1  #123456")
+            caption(&bgra, 3, origin, at),
+            Some(["-1918, 1".to_owned(), "#123456".to_owned()])
         );
         assert_eq!(caption(&bgra, 3, origin, POINT { x: -1917, y: 1 }), None);
     }

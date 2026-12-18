@@ -13,9 +13,9 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_COLOR_GLYPH_RUN, DWRITE_FACTORY_TYPE_ISOLATED, DWRITE_FONT_FEATURE,
     DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_ALTERNATES, DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES,
     DWRITE_FONT_FEATURE_TAG_KERNING, DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_GLYPH_RUN, DWRITE_GLYPH_RUN_DESCRIPTION, DWRITE_GRID_FIT_MODE,
-    DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_MATRIX, DWRITE_MEASURING_MODE,
+    DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_GLYPH_RUN, DWRITE_GLYPH_RUN_DESCRIPTION,
+    DWRITE_GRID_FIT_MODE, DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_MATRIX, DWRITE_MEASURING_MODE,
     DWRITE_MEASURING_MODE_NATURAL, DWRITE_OUTLINE_THRESHOLD_ANTIALIASED,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_RENDERING_MODE1,
     DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_RENDERING_MODE1_OUTLINE, DWRITE_STRIKETHROUGH,
@@ -130,6 +130,33 @@ impl TextStyle {
                 .GetMetrics(&raw mut metrics)?;
         }
         Ok((metrics.width, metrics.height))
+    }
+
+    /// The height of one line in this style, in pixels: the font's ascent, descent and line gap
+    /// at its size, read without laying out any text.
+    pub(crate) fn line_height(&self) -> windows::core::Result<f32> {
+        let mut index = 0;
+        let mut found = BOOL::default();
+        let mut metrics = DWRITE_FONT_METRICS::default();
+        // SAFETY: the collection and format are owned by `self`, and `index`, `found` and
+        // `metrics` are writable.
+        let size = unsafe {
+            let collection = &self.fonts.collection;
+            collection.FindFamilyName(&self.fonts.family, &raw mut index, &raw mut found)?;
+            assert!(found.as_bool(), "Inter is in its own collection");
+            collection
+                .GetFontFamily(index)?
+                .GetFirstMatchingFont(
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                )?
+                .GetMetrics(&raw mut metrics);
+            self.format.GetFontSize()
+        };
+        let design =
+            f32::from(metrics.ascent) + f32::from(metrics.descent) + f32::from(metrics.lineGap);
+        Ok(design / f32::from(metrics.designUnitsPerEm) * size)
     }
 
     /// Draws `text` in this style into `area` of `target` with `brush`.
