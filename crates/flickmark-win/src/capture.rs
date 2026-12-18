@@ -1,4 +1,4 @@
-use flickmark_core::{Monitor, Point, Rect, RgbaImage, first_holding};
+use flickmark_core::{DisplayHandle, Monitor, Point, Rect, RgbaImage, first_holding};
 pub use windows::Win32::Foundation::RECT;
 use windows::Win32::Foundation::{LPARAM, POINT};
 use windows::Win32::Graphics::Gdi::{
@@ -131,6 +131,7 @@ pub fn monitor_of(bounds: RECT) -> Result<Monitor, Error> {
     Ok(Monitor {
         work_area: screen_rect(info.rcWork),
         scale: monitor_scale(monitor).map_err(Error::Monitor)?,
+        display: DisplayHandle(monitor.0 as usize as u64),
     })
 }
 

@@ -47,13 +47,19 @@ impl Rect {
     }
 }
 
-/// The monitor a capture came from: its work area on the desktop, and its scale in
-/// physical pixels per DIP.
+/// The monitor a capture came from: its work area on the desktop, its scale in physical
+/// pixels per DIP, and the handle the system knows it by.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Monitor {
     pub work_area: Rect,
     pub scale: f32,
+    pub display: DisplayHandle,
 }
+
+/// The system's handle for a monitor, valid while the desktop keeps its layout. Core only
+/// carries it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayHandle(pub u64);
 
 /// The first of `rectangles` holding `point`.
 #[must_use]

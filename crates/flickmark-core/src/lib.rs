@@ -59,7 +59,7 @@ pub use options_menu::{OptionsEntry, OptionsItem, Picked, options_menu};
 pub use policy::{
     POLICY_KEY, Policy, PolicyProblem, PolicySetting, PolicyValue, Saving, SavingOff,
 };
-pub use screen::{Monitor, Point, Rect, first_holding};
+pub use screen::{DisplayHandle, Monitor, Point, Rect, first_holding};
 pub use selection::{
     BoxHandle, Handle, box_handle_at, box_handles, handles, hits, moved, resized, resized_box,
     shape_at,

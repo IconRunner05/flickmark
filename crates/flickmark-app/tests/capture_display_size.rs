@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use flickmark_core::{Applied, Monitor, Policy, Rect, Settings};
 use flickmark_win::accessibility::{Element, expand_in_own_windows, select_in_own_windows};
+use flickmark_win::capture::{RECT, monitor_of};
 use on_screen::{PATIENCE, finish, grey, open_editor_from, poll};
 
 const TEST: &str = "changing_show_captures_at_resizes_the_capture_in_an_open_editor";
@@ -38,6 +39,18 @@ fn main() {
         });
         // 1000 x 700 from a 200% monitor is 500 x 350 on screen, which a runner's desktop
         // shows whole at 100%; at its actual pixels the same window fits it below 100%.
+        let primary = monitor_of(RECT {
+            left: 0,
+            top: 0,
+            right: 1,
+            bottom: 1,
+        })
+        .unwrap_or_else(|error| {
+            finish(
+                TEST,
+                Err(format!("the primary monitor could not be read: {error}")),
+            )
+        });
         let monitor = Monitor {
             work_area: Rect {
                 left: 0,
@@ -46,6 +59,7 @@ fn main() {
                 bottom: 768,
             },
             scale: 2.0,
+            display: primary.display,
         };
         let opened = open_editor_from(cx, grey(1000, 700), Some(monitor), move |at| {
             first_frame
