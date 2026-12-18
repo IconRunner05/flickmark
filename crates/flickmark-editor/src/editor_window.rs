@@ -43,7 +43,7 @@ use crate::tools::{
 };
 use crate::tooltip::hover_time;
 use crate::{Error, Log, MasksFor, open_window};
-use text_input::paint_text_box;
+use text_input::{paint_text_box, take_text_input};
 
 /// The looks each new editor starts with, and who is told when an editor's strip changes them.
 struct RememberedLooks {
@@ -683,16 +683,22 @@ impl EditorView {
                 moved_by: None,
                 selected: None,
                 crop_handles: false,
-                over: Some(paint_text_box(
-                    text_box.clone(),
-                    theme,
+                over: Some(take_text_input(
+                    Some(paint_text_box(
+                        text_box.clone(),
+                        theme,
+                        Rc::clone(&self.box_drawn),
+                    )),
                     input,
                     self.focus.clone(),
-                    Rc::clone(&self.box_drawn),
                 )),
             },
             None => Overlay {
-                over: dragged_out_box(self.drag.as_ref(), preview.as_ref(), theme.accent),
+                over: Some(take_text_input(
+                    dragged_out_box(self.drag.as_ref(), preview.as_ref(), theme.accent),
+                    input,
+                    self.focus.clone(),
+                )),
                 preview,
                 shown,
                 moved_by: self

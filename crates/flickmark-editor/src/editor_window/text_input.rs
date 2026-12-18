@@ -13,25 +13,50 @@ use crate::placement::Fit;
 use crate::text_box::TextBox;
 use crate::theme::Theme;
 
-/// Draws the box's caret and selection over the canvas, and hands the window's text input
-/// and input method to it while the editor has focus.
+/// Draws the box's caret and selection over the canvas.
 pub(super) fn paint_text_box(
     text_box: TextBox,
     theme: Theme,
-    view: WeakEntity<EditorView>,
-    focus: FocusHandle,
     drawn: Rc<Cell<Option<Fit>>>,
 ) -> PaintOver {
-    Box::new(move |fit, window, cx| {
+    Box::new(move |fit, window, _| {
         drawn.set(Some(*fit));
         text_box.paint(fit, theme, window);
-        window.handle_input(&focus, BoxInput { view, fit: *fit }, cx);
+    })
+}
+
+/// Draws `over`, and hands the window's text input to the editor's text box on every frame,
+/// whether a box is open or not and whatever in the window holds focus. Windows delivers a
+/// typed character to the handler of the last frame drawn, so one typed after the press that
+/// opens a box, and moves focus to the canvas, reaches the box before it is first drawn. The
+/// box takes text only while the canvas, `focus`, holds focus when the character arrives.
+pub(super) fn take_text_input(
+    over: Option<PaintOver>,
+    view: WeakEntity<EditorView>,
+    focus: FocusHandle,
+) -> PaintOver {
+    Box::new(move |fit, window, cx| {
+        if let Some(over) = over {
+            over(fit, window, cx);
+        }
+        if let Some(focused) = window.focused(cx) {
+            window.handle_input(
+                &focused,
+                BoxInput {
+                    view,
+                    focus,
+                    fit: *fit,
+                },
+                cx,
+            );
+        }
     })
 }
 
 /// The open text box as GPUI's text input and input method see it, in UTF-16 offsets.
 struct BoxInput {
     view: WeakEntity<EditorView>,
+    focus: FocusHandle,
     fit: Fit,
 }
 
@@ -46,6 +71,9 @@ impl BoxInput {
         cx: &mut App,
         change: impl FnOnce(&mut TextEdit) -> Result<(), TextEditError>,
     ) {
+        if !self.focus.is_focused(window) {
+            return;
+        }
         update_while_open(&self.view, cx, |view, cx| {
             if let Some(text_box) = &mut view.text_box {
                 if let Err(error) = text_box.edit_measured(window, change) {
@@ -58,6 +86,12 @@ impl BoxInput {
 }
 
 impl InputHandler for BoxInput {
+    /// Only an open box on the focused canvas takes text, so the input method stays off
+    /// elsewhere.
+    fn accepts_text_input(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        self.focus.is_focused(window) && self.read(cx, |_| ()).is_some()
+    }
+
     fn selected_text_range(
         &mut self,
         _ignore_disabled_input: bool,
