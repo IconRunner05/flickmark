@@ -95,14 +95,14 @@ impl SpellingThread {
                     // SAFETY: balanced below, after the checker is dropped.
                     let apartment = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.ok();
                     let initialised = apartment.is_ok();
-                    let told = "the starter waits for this answer";
+                    let waited_on = "the starter waits for this answer";
                     match apartment.map_err(Error::Spelling).and_then(|()| make()) {
                         Ok(Some(checker)) => {
-                            tell.send(Ok(true)).expect(told);
+                            tell.send(Ok(true)).expect(waited_on);
                             serve(&shared, &checker, check, suggest);
                         }
-                        Ok(None) => tell.send(Ok(false)).expect(told),
-                        Err(error) => tell.send(Err(error)).expect(told),
+                        Ok(None) => tell.send(Ok(false)).expect(waited_on),
+                        Err(error) => tell.send(Err(error)).expect(waited_on),
                     }
                     if initialised {
                         // SAFETY: balances the CoInitializeEx above; the checker is dropped.
