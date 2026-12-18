@@ -85,6 +85,10 @@ harness = false
 name = "minimap_redaction"
 harness = false
 
+[[test]]
+name = "window_fits_content"
+harness = false
+
 [dependencies]
 flickmark-core.workspace = true
 flickmark-render.workspace = true

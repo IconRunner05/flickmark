@@ -139,8 +139,9 @@ struct EditorView {
     capture_scale: Option<f32>,
     /// How large the capture shows at 100%, as last read for a frame.
     display_size: CaptureDisplaySize,
-    /// The part of the image the window was last sized round.
-    sized_for: RectF,
+    /// The part of the image the window was last sized round, none until its first frame sizes
+    /// it at the scale of the monitor it ended on.
+    sized_for: Option<RectF>,
     /// The capture's average colour, which glows round the image card.
     glow: Color,
     /// While a press on the minimap or a scrollbar is held, its drags pan the view.
@@ -200,7 +201,6 @@ impl EditorView {
         let spelling = cx.observe_self(Self::check_spelling);
         let looks = remembered_looks(cx);
         let document = document.with_dim(looks.look(Tool::Spotlight).dim());
-        let sized_for = document.kept_area();
         let frost = Frost::new(Arc::clone(document.base()), Rc::clone(&log), window, cx);
         Self {
             glow: document.base().average_color(),
@@ -224,7 +224,7 @@ impl EditorView {
             shift: false,
             capture_scale,
             display_size: capture_display_size(cx),
-            sized_for,
+            sized_for: None,
             placement: None,
             held: None,
             sampling: None,
@@ -370,16 +370,18 @@ impl EditorView {
         cx.notify();
     }
 
-    /// Resizes the window round the part of the image the history's crop keeps, once that
-    /// changes, by the rule it opened with, keeping its top-left corner on its display. GPUI
-    /// cannot move a window, so it does not keep its centre. A maximised or full-screen window
-    /// keeps its size.
+    /// Resizes the window round the part of the image the history's crop keeps, on its first
+    /// frame and whenever that changes, by the rule it opened with at the scale of the monitor it
+    /// is on, keeping its top-left corner on its display. The first frame puts right a window
+    /// Windows rescaled on its way to that monitor, or one opened as at 100% with no monitor
+    /// known. GPUI cannot move a window, so it does not keep its centre. A maximised or
+    /// full-screen window keeps its size.
     fn refit_window(&mut self, window: &mut Window, cx: &App) {
         let kept = self.history.document().kept_area();
-        if kept == self.sized_for {
+        if self.sized_for == Some(kept) {
             return;
         }
-        self.sized_for = kept;
+        self.sized_for = Some(kept);
         if window.is_maximized() || window.is_fullscreen() {
             return;
         }
