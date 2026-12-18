@@ -191,8 +191,8 @@ pub enum Error {
     #[error("the window did not say what part of it a point is over")]
     HitTestFailed(#[source] windows::core::Error),
     #[cfg(feature = "ui-automation-test")]
-    #[error("Windows did not take a press or move of the drag")]
-    DragRefused(#[source] windows::core::Error),
+    #[error("Windows did not take a key, press or move of the input sent")]
+    InputRefused(#[source] windows::core::Error),
     #[error("the pointer has a shape too large to draw")]
     PointerTooLarge,
     #[error("the pointer is on no captured monitor")]

@@ -15,7 +15,7 @@ const HUE: &str = "Hue";
 const SHADE: &str = "Saturation and brightness";
 
 fn main() {
-    check_editor(TEST, grey(1000, 700), drag_both);
+    check_editor(TEST, grey(1000, 700), |_| {}, drag_both);
 }
 
 fn drag_both() -> Result<(), String> {

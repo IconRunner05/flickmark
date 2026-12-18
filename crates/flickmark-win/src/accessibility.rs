@@ -18,13 +18,15 @@ use windows::Win32::UI::Accessibility::{
     UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CheckBoxControlTypeId,
     UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId, UIA_ImageControlTypeId,
     UIA_InvokePatternId, UIA_IsExpandCollapsePatternAvailablePropertyId,
-    UIA_IsValuePatternAvailablePropertyId, UIA_PATTERN_ID, UIA_RadioButtonControlTypeId,
-    UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TogglePatternId,
-    UIA_ToolBarControlTypeId, UIA_ValueValuePropertyId,
+    UIA_IsValuePatternAvailablePropertyId, UIA_MenuItemControlTypeId, UIA_PATTERN_ID,
+    UIA_RadioButtonControlTypeId, UIA_SelectionItemPatternId, UIA_SliderControlTypeId,
+    UIA_TogglePatternId, UIA_ToolBarControlTypeId, UIA_ValueValuePropertyId,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_MOUSE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-    MOUSEINPUT, SendInput,
+    INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
+    KEYEVENTF_UNICODE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_APPS,
+    VK_BACK, VK_ESCAPE, VK_F10, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowThreadProcessId, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON,
@@ -89,6 +91,7 @@ pub enum ControlKind {
     CheckBox,
     Image,
     Slider,
+    MenuItem,
     /// Any other `UIA_*ControlTypeId`.
     Other(i32),
 }
@@ -381,7 +384,7 @@ const HIT_TEST_TIMEOUT_MS: u32 = 5_000;
 ///
 /// # Errors
 ///
-/// [`Error::DragRefused`] if Windows does not take a press or a move.
+/// [`Error::InputRefused`] if Windows does not take a press or a move.
 pub fn drag(from: Point, to: Point) -> Result<(), Error> {
     move_pointer(from)?;
     press(MOUSEEVENTF_LEFTDOWN)?;
@@ -396,18 +399,80 @@ pub fn drag(from: Point, to: Point) -> Result<(), Error> {
     moved.and(released)
 }
 
+/// Clicks the right button at `at`, in physical screen pixels, as [`drag`] presses the left.
+///
+/// # Errors
+///
+/// [`Error::InputRefused`] if Windows does not take the move or a press.
+pub fn right_click(at: Point) -> Result<(), Error> {
+    move_pointer(at)?;
+    press(MOUSEEVENTF_RIGHTDOWN)?;
+    press(MOUSEEVENTF_RIGHTUP)
+}
+
+/// A key [`press_keys`] presses.
+#[derive(Clone, Copy, Debug)]
+pub enum Key {
+    Backspace,
+    Escape,
+    Shift,
+    F10,
+    /// The Menu key, which opens a context menu.
+    Menu,
+}
+
+/// Presses `keys` together, as a person does a shortcut: each goes down in order, then each
+/// comes up in reverse. Windows sends them to the window with the keyboard focus. Call it from
+/// a thread that owns no window.
+///
+/// # Errors
+///
+/// [`Error::InputRefused`] if Windows does not take a key.
+pub fn press_keys(keys: &[Key]) -> Result<(), Error> {
+    let virtual_key = |pressed: Key| match pressed {
+        Key::Backspace => VK_BACK,
+        Key::Escape => VK_ESCAPE,
+        Key::Shift => VK_SHIFT,
+        Key::F10 => VK_F10,
+        Key::Menu => VK_APPS,
+    };
+    let down = keys
+        .iter()
+        .try_for_each(|&pressed| key(virtual_key(pressed), 0, KEYBD_EVENT_FLAGS(0)));
+    // Every key comes up whatever went down, so no later test starts with a key held.
+    let up: Vec<_> = keys
+        .iter()
+        .rev()
+        .map(|&pressed| key(virtual_key(pressed), 0, KEYEVENTF_KEYUP))
+        .collect();
+    down.and(up.into_iter().collect())
+}
+
+/// Types `text` as keyboard input, one UTF-16 unit at a time, to the window with the keyboard
+/// focus. Call it from a thread that owns no window.
+///
+/// # Errors
+///
+/// [`Error::InputRefused`] if Windows does not take a unit.
+pub fn type_text(text: &str) -> Result<(), Error> {
+    text.encode_utf16().try_for_each(|unit| {
+        key(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE)?;
+        key(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)
+    })
+}
+
 const DRAG_STEPS: i32 = 8;
-const DRAG_STEP_WAIT: Duration = Duration::from_millis(30);
+const INPUT_WAIT: Duration = Duration::from_millis(30);
 
 fn move_pointer(to: Point) -> Result<(), Error> {
     // SAFETY: moving the pointer reads and writes no memory of ours.
-    unsafe { SetCursorPos(to.x, to.y) }.map_err(Error::DragRefused)?;
-    thread::sleep(DRAG_STEP_WAIT);
+    unsafe { SetCursorPos(to.x, to.y) }.map_err(Error::InputRefused)?;
+    thread::sleep(INPUT_WAIT);
     Ok(())
 }
 
 fn press(button: MOUSE_EVENT_FLAGS) -> Result<(), Error> {
-    let input = INPUT {
+    send_input(INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
@@ -415,13 +480,30 @@ fn press(button: MOUSE_EVENT_FLAGS) -> Result<(), Error> {
                 ..Default::default()
             },
         },
-    };
+    })
+}
+
+fn key(key: VIRTUAL_KEY, unit: u16, flags: KEYBD_EVENT_FLAGS) -> Result<(), Error> {
+    send_input(INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: key,
+                wScan: unit,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    })
+}
+
+fn send_input(input: INPUT) -> Result<(), Error> {
     let size = i32::try_from(size_of::<INPUT>()).expect("INPUT fits in i32");
-    // SAFETY: `input` is one mouse event of the size passed.
+    // SAFETY: `input` is one event of the size passed.
     if unsafe { SendInput(&[input], size) } != 1 {
-        return Err(Error::DragRefused(windows::core::Error::from_thread()));
+        return Err(Error::InputRefused(windows::core::Error::from_thread()));
     }
-    thread::sleep(DRAG_STEP_WAIT);
+    thread::sleep(INPUT_WAIT);
     Ok(())
 }
 
@@ -523,6 +605,7 @@ fn read(element: &IUIAutomationElement) -> windows::core::Result<Element> {
         (UIA_CheckBoxControlTypeId, ControlKind::CheckBox),
         (UIA_ImageControlTypeId, ControlKind::Image),
         (UIA_SliderControlTypeId, ControlKind::Slider),
+        (UIA_MenuItemControlTypeId, ControlKind::MenuItem),
     ]
     .into_iter()
     .find_map(|(id, known)| (id == kind).then_some(known))

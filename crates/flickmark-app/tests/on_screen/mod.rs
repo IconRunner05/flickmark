@@ -2,6 +2,8 @@
 //! and real input. GPUI owns the main thread, so each test has no harness: its checks run on a
 //! second thread that ends the process with the verdict.
 
+pub mod spelling;
+
 use std::error::Error as _;
 use std::path::PathBuf;
 use std::process::exit;
@@ -9,7 +11,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use flickmark_core::{DeliveryError, RgbaImage, SavingOff};
+use flickmark_core::{DeliveryError, Point, RgbaImage, SavingOff};
 use flickmark_editor::{App, EditorWindow, Outputs};
 use flickmark_win::accessibility::{
     ControlKind, Element, controls_in_own_windows, drag, point_in, wait_for_container,
@@ -72,10 +74,15 @@ pub fn open_editor(
     )
 }
 
-/// Runs GPUI on this thread with an editor open on `capture`. Something else must end the
-/// process: this one fails the run if the editor does not open or GPUI stops.
-pub fn run_editor(capture: RgbaImage, on_first_frame: impl FnOnce(Instant) + 'static) -> ! {
+/// Runs GPUI on this thread with an editor open on `capture`, once `setup` has run. Something
+/// else must end the process: this one fails the run if the editor does not open or GPUI stops.
+pub fn run_editor(
+    capture: RgbaImage,
+    setup: impl FnOnce(&mut App) + 'static,
+    on_first_frame: impl FnOnce(Instant) + 'static,
+) -> ! {
     let ran = flickmark_editor::run(move |cx| {
+        setup(cx);
         if let Err(error) = open_editor(cx, capture, on_first_frame) {
             println!("the editor did not open: {error}");
             exit(1);
@@ -85,10 +92,12 @@ pub fn run_editor(capture: RgbaImage, on_first_frame: impl FnOnce(Instant) + 'st
     exit(1);
 }
 
-/// Opens an editor on `capture` and, once it has drawn, ends the process with `check`'s verdict.
+/// Opens an editor on `capture` once `setup` has run and, once it has drawn, ends the process
+/// with `check`'s verdict.
 pub fn check_editor(
     test: &'static str,
     capture: RgbaImage,
+    setup: impl FnOnce(&mut App) + 'static,
     check: impl FnOnce() -> Result<(), String> + Send + 'static,
 ) -> ! {
     let (first_frame, drawn) = mpsc::channel();
@@ -99,7 +108,7 @@ pub fn check_editor(
             .and_then(|_: Instant| check());
         finish(test, verdict)
     });
-    run_editor(capture, move |at| {
+    run_editor(capture, setup, move |at| {
         first_frame
             .send(at)
             .expect("the check thread waits for the first frame");
@@ -200,6 +209,11 @@ pub fn pick_tool(tool: &str) -> Result<(), String> {
 pub fn click(control: &Element) -> Result<(), String> {
     let middle = point_in(control.bounds, 0.5, 0.5);
     drag(middle, middle).map_err(|error| format!("the click on {} failed: {error}", control.name))
+}
+
+/// Clicks the left button at `at`, in physical screen pixels.
+pub fn click_at(at: Point) -> Result<(), String> {
+    drag(at, at).map_err(|error| format!("the click at {at:?} failed: {error}"))
 }
 
 /// The radio buttons named `name`, once there are `count` of them, the toolbar's first.

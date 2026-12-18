@@ -61,12 +61,16 @@ fn main() {
         }
         exit(i32::from(failed));
     });
-    run_editor(grey(320, 240), move |at| {
-        // Each walk waits for the first frame on the same channel.
-        for _ in WALKS {
-            first_frame
-                .send(at)
-                .expect("the walk thread waits for the first frame");
-        }
-    });
+    run_editor(
+        grey(320, 240),
+        |_| {},
+        move |at| {
+            // Each walk waits for the first frame on the same channel.
+            for _ in WALKS {
+                first_frame
+                    .send(at)
+                    .expect("the walk thread waits for the first frame");
+            }
+        },
+    );
 }

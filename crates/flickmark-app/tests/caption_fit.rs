@@ -18,7 +18,7 @@ const CAPTION_BUTTON: f64 = 46.0;
 
 fn main() {
     // A capture smaller than the toolbar opens the editor at its smallest width.
-    check_editor(TEST, grey(64, 64), check_row);
+    check_editor(TEST, grey(64, 64), |_| {}, check_row);
 }
 
 fn check_row() -> Result<(), String> {

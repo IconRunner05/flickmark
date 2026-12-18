@@ -50,6 +50,26 @@ name = "expand_collapse"
 harness = false
 
 [[test]]
+name = "spelling_typed"
+harness = false
+
+[[test]]
+name = "spelling_backspace"
+harness = false
+
+[[test]]
+name = "spelling_right_click"
+harness = false
+
+[[test]]
+name = "spelling_menu_key"
+harness = false
+
+[[test]]
+name = "spelling_ignore"
+harness = false
+
+[[test]]
 name = "minimap_redaction"
 harness = false
 

@@ -26,7 +26,7 @@ const LEAST_IN_THE_OPEN: u8 = 180;
 fn main() {
     let (width, height) = image_size().unwrap_or_else(|reason| finish(TEST, Err(reason)));
     let bars = black_and_white_bars(width, height);
-    check_editor(TEST, bars, redact_then_read_the_minimap);
+    check_editor(TEST, bars, |_| {}, redact_then_read_the_minimap);
 }
 
 /// Larger than any monitor, so Actual size always overflows the window and the minimap shows.

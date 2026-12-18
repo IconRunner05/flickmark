@@ -16,7 +16,7 @@ const MORE: &str = "More";
 const MORE_ROW: &str = "Save As";
 
 fn main() {
-    check_editor(TEST, grey(1000, 700), check_popups);
+    check_editor(TEST, grey(1000, 700), |_| {}, check_popups);
 }
 
 fn check_popups() -> Result<(), String> {
