@@ -1,5 +1,12 @@
+use std::ops::Range;
+
+use flickmark_core::{Fix, Misspelling};
 use windows::Win32::Foundation::S_FALSE;
-use windows::Win32::Globalization::{ISpellChecker, ISpellCheckerFactory, SpellCheckerFactory};
+use windows::Win32::Globalization::{
+    CORRECTIVE_ACTION, CORRECTIVE_ACTION_DELETE, CORRECTIVE_ACTION_GET_SUGGESTIONS,
+    CORRECTIVE_ACTION_NONE, CORRECTIVE_ACTION_REPLACE, ISpellChecker, ISpellCheckerFactory,
+    SpellCheckerFactory,
+};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::core::{HSTRING, PWSTR};
 
@@ -45,6 +52,48 @@ impl Speller {
         Ok(Some(Self { checker }))
     }
 
+    /// The words Windows flags in `text`, with what it offers for each.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Spelling`] if the checker fails, as it may when its provider runs in another
+    /// process.
+    pub fn check(&self, text: &str) -> Result<Checked, Error> {
+        let mut checked = Checked {
+            misspelled: Vec::new(),
+            refused: 0,
+        };
+        if text.is_empty() {
+            return Ok(checked);
+        }
+        // SAFETY: a call on a live checker; the text outlives it.
+        let errors =
+            unsafe { self.checker.Check(&HSTRING::from(text)) }.map_err(Error::Spelling)?;
+        loop {
+            let mut error = None;
+            // SAFETY: a call on a live enumerator into a writable local.
+            let next = unsafe { errors.Next(&raw mut error) };
+            next.ok().map_err(Error::Spelling)?;
+            let Some(error) = error.filter(|_| next != S_FALSE) else {
+                return Ok(checked);
+            };
+            // SAFETY: reads of a live spelling error.
+            let (start, length, action) =
+                unsafe { (error.StartIndex(), error.Length(), error.CorrectiveAction()) };
+            let start = start.map_err(Error::Spelling)? as usize;
+            let range = start..start + length.map_err(Error::Spelling)? as usize;
+            let replacement = || {
+                // SAFETY: Replacement gives a string the caller owns.
+                unsafe { error.Replacement().map(|text| taken(text)) }.map_err(Error::Spelling)
+            };
+            let fix = offered(action.map_err(Error::Spelling)?, replacement)?;
+            match fix.and_then(|fix| misspelling(text, range, fix)) {
+                Some(misspelled) => checked.misspelled.push(misspelled),
+                None => checked.refused += 1,
+            }
+        }
+    }
+
     /// Up to five spellings Windows suggests for `word`, best first, none of them `word`
     /// itself. An empty word gets none.
     ///
@@ -69,16 +118,61 @@ impl Speller {
                 break;
             }
             let [text] = next;
-            // SAFETY: Next returned S_OK, so it filled the entry with a NUL-terminated string the
-            // caller owns, read once here and then freed with the allocator COM used.
-            let units = unsafe {
-                let units = text.as_wide().to_vec();
-                CoTaskMemFree(Some(text.0.cast()));
-                units
-            };
+            // SAFETY: Next returned S_OK, so it filled the entry with a string the caller owns.
+            let units = unsafe { taken(text) };
             suggestions.extend(suggestion(&units, &asked));
         }
         Ok(suggestions)
+    }
+}
+
+/// The words of one check: those Windows flagged and could be shown, and how many more it
+/// flagged that cannot be.
+pub struct Checked {
+    pub misspelled: Vec<Misspelling>,
+    /// Flagged words dropped because the checker's answer for them was unusable: a range that is
+    /// empty, past the end of the text or inside a character, a replacement that is not valid
+    /// UTF-16 or longer than the speller takes, or an action that offers nothing or that Windows
+    /// does not document.
+    pub refused: usize,
+}
+
+/// What the checker's `action` offers for a flagged word, reading its `replacement` only when
+/// the action is one; None when it offers nothing usable.
+fn offered(
+    action: CORRECTIVE_ACTION,
+    replacement: impl FnOnce() -> Result<Vec<u16>, Error>,
+) -> Result<Option<Fix>, Error> {
+    Ok(match action {
+        CORRECTIVE_ACTION_GET_SUGGESTIONS => Some(Fix::Suggest),
+        CORRECTIVE_ACTION_DELETE => Some(Fix::Delete),
+        CORRECTIVE_ACTION_REPLACE => String::from_utf16(&replacement()?).ok().map(Fix::Replace),
+        CORRECTIVE_ACTION_NONE | CORRECTIVE_ACTION(_) => None,
+    })
+}
+
+/// The word at `range` of `text` with `fix`, unless the range is not a whole word of the text
+/// or the fix replaces it with a word longer than the speller takes.
+fn misspelling(text: &str, range: Range<usize>, fix: Fix) -> Option<Misspelling> {
+    if let Fix::Replace(word) = &fix
+        && word.encode_utf16().count() > LONGEST_WORD
+    {
+        return None;
+    }
+    Misspelling::new(text, range, fix)
+}
+
+/// The NUL-terminated string at `text`, which the caller owns, freed once read.
+///
+/// # Safety
+///
+/// `text` is a live string COM allocated and handed to the caller, used nowhere after.
+unsafe fn taken(text: PWSTR) -> Vec<u16> {
+    // SAFETY: by this function's contract.
+    unsafe {
+        let units = text.as_wide().to_vec();
+        CoTaskMemFree(Some(text.0.cast()));
+        units
     }
 }
 
@@ -149,5 +243,66 @@ mod tests {
             suggestion(&[longest, vec![u16::from(b'a')]].concat(), &word),
             None
         );
+    }
+
+    #[test]
+    fn a_check_flags_only_the_misspelled_word() {
+        with_english(|speller| {
+            let checked = speller.check("teh quick").unwrap();
+            let ranges: Vec<_> = checked.misspelled.iter().map(Misspelling::range).collect();
+            assert_eq!(ranges, vec![(0..3)]);
+            assert_eq!(checked.refused, 0);
+        });
+    }
+
+    #[test]
+    fn a_repeated_word_is_offered_for_deletion() {
+        with_english(|speller| {
+            let checked = speller.check("over the the hill").unwrap();
+            let fixes: Vec<_> = checked
+                .misspelled
+                .iter()
+                .map(|word| (word.range(), word.fix().clone()))
+                .collect();
+            assert_eq!(fixes, [(9..12, Fix::Delete)]);
+        });
+    }
+
+    #[test]
+    fn an_empty_text_has_nothing_to_flag() {
+        with_english(|speller| {
+            let checked = speller.check("").unwrap();
+            assert_eq!(checked.misspelled, Vec::new());
+            assert_eq!(checked.refused, 0);
+        });
+    }
+
+    #[test]
+    fn a_replacement_longer_than_the_speller_takes_is_refused() {
+        let text = "teh";
+        let replace = |length| Fix::Replace("a".repeat(length));
+        assert!(misspelling(text, 0..3, replace(LONGEST_WORD)).is_some());
+        assert!(misspelling(text, 0..3, replace(LONGEST_WORD + 1)).is_none());
+    }
+
+    #[test]
+    fn a_replacement_that_is_not_utf16_text_is_refused() {
+        let lone_surrogate = || Ok(vec![0xD83D]);
+        assert_eq!(
+            offered(CORRECTIVE_ACTION_REPLACE, lone_surrogate).unwrap(),
+            None
+        );
+        let the = || Ok("the".encode_utf16().collect());
+        assert_eq!(
+            offered(CORRECTIVE_ACTION_REPLACE, the).unwrap(),
+            Some(Fix::Replace("the".to_owned()))
+        );
+    }
+
+    #[test]
+    fn an_action_that_offers_nothing_or_is_undocumented_is_refused() {
+        let unread = || panic!("only a replacement is read");
+        assert_eq!(offered(CORRECTIVE_ACTION_NONE, unread).unwrap(), None);
+        assert_eq!(offered(CORRECTIVE_ACTION(7), unread).unwrap(), None);
     }
 }
