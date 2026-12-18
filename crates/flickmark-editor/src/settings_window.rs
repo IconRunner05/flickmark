@@ -325,9 +325,9 @@ const WHY_LINKS_ARE_COPIED: &str = "Flickmark cannot open links. For security it
 fn footer(theme: Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
     div()
         .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.0))
+        .flex_col()
+        .items_start()
+        .gap(px(4.0))
         .px(px(4.0))
         .text_color(theme.text)
         .text_size(px(11.0))
@@ -371,21 +371,15 @@ fn link(
     theme: Theme,
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .child(div().child("\u{b7}"))
-        .child(title)
-        .child(
-            button(title, &format!("Copy {address}"), "Copy link", false, theme).on_click(
-                cx.listener(move |view, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(address.to_owned()));
-                    view.notice = Some(format!("Copied the link to {what}.").into());
-                    cx.notify();
-                }),
-            ),
-        )
+    div().flex().items_center().gap(px(6.0)).child(title).child(
+        button(title, &format!("Copy {address}"), "Copy link", false, theme).on_click(cx.listener(
+            move |view, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(address.to_owned()));
+                view.notice = Some(format!("Copied the link to {what}.").into());
+                cx.notify();
+            },
+        )),
+    )
 }
 
 /// Grows the window by as much of `content` as is scrolled out of view, as far as the bottom
