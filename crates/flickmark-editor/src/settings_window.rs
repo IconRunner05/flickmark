@@ -8,8 +8,8 @@ use flickmark_core::{
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, Global, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, Pixels, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, TitlebarOptions, Window, WindowBounds,
-    WindowHandle, WindowOptions, div, px, size,
+    Size, StatefulInteractiveElement, Styled, Subscription, Task, TitlebarOptions, Window,
+    WindowBounds, WindowHandle, WindowOptions, div, px, size,
 };
 
 use crate::caption::caption_row;
@@ -31,6 +31,11 @@ use controls::{button, control, group};
 use dropdown::Dropdown;
 
 const WORK_AREA_MARGIN: Pixels = px(12.0);
+const WIDTH: Pixels = px(460.0);
+/// How tall the window opens before its first frame measures its content.
+const FIRST_HEIGHT: Pixels = px(620.0);
+const SMALLEST: Size<Pixels> = size(px(400.0), px(400.0));
+const CONTENT_BOTTOM_PADDING: Pixels = px(16.0);
 
 type Apply = Rc<dyn Fn(Settings) -> Applied>;
 /// Reads the settings file's own values as the app holds them now.
@@ -87,7 +92,7 @@ pub fn open_settings(
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(460.0), px(620.0)),
+            size(WIDTH, FIRST_HEIGHT),
             cx,
         ))),
         // Its own caption row, as the editor's; Windows keeps the title for the taskbar.
@@ -96,7 +101,7 @@ pub fn open_settings(
             appears_transparent: true,
             ..TitlebarOptions::default()
         }),
-        window_min_size: Some(size(px(400.0), px(400.0))),
+        window_min_size: Some(SMALLEST),
         ..WindowOptions::default()
     };
     let (handle, win32) = open_window(cx, options, |window, cx| {
@@ -145,8 +150,8 @@ struct SettingsView {
     focus: FocusHandle,
     choosing_folder: Option<Task<()>>,
     content: ScrollHandle,
-    /// Whether the window has grown to show all of its content, which it does once, after its
-    /// first frame is laid out.
+    /// Whether the window has sized itself to its content, which it does once, after its first
+    /// frame is laid out on the monitor it opened on.
     fitted: bool,
     _activation: Subscription,
 }
@@ -273,7 +278,7 @@ impl Render for SettingsView {
         if !self.fitted {
             self.fitted = true;
             let content = self.content.clone();
-            window.on_next_frame(move |window, cx| show_all_of(&content, window, cx));
+            window.on_next_frame(move |window, cx| fit_to_content(&content, window, cx));
         }
         let content = div()
             .id("settings-content")
@@ -282,7 +287,7 @@ impl Render for SettingsView {
             .min_h_0()
             .overflow_y_scroll()
             .px(px(16.0))
-            .pb(px(16.0))
+            .pb(CONTENT_BOTTOM_PADDING)
             .flex()
             .flex_col()
             .gap(px(16.0))
@@ -382,16 +387,50 @@ fn link(
     )
 }
 
-/// Grows the window by as much of `content` as is scrolled out of view, as far as the bottom
-/// of its display's work area; past that the content scrolls.
-fn show_all_of(content: &ScrollHandle, window: &mut Window, cx: &App) {
-    let hidden = content.max_offset().y;
+/// Sizes the window to all of `content`, laid out at the scale of the monitor it is on: as tall
+/// as its rows, as far as the bottom of its display's work area, past which they scroll.
+fn fit_to_content(content: &ScrollHandle, window: &mut Window, cx: &App) {
+    let (Some(display), Some(last)) = (
+        window.display(cx),
+        (0..).map_while(|ix| content.bounds_for_item(ix)).last(),
+    ) else {
+        return;
+    };
     let bounds = window.bounds();
-    let room = window.display(cx).map_or(px(0.0), |display| {
-        display.visible_bounds().bottom() - bounds.bottom()
-    });
-    let grow = hidden.min(room - WORK_AREA_MARGIN);
-    if grow > px(0.0) {
-        window.resize(size(bounds.size.width, bounds.size.height + grow));
+    let overflow = last.bottom() + CONTENT_BOTTOM_PADDING - content.bounds().bottom();
+    let room = display.visible_bounds().bottom() - bounds.top();
+    let fitted = content_size(bounds.size.height, overflow, room);
+    if fitted != bounds.size {
+        window.resize(fitted);
+    }
+}
+
+/// The window size that shows its content whole: `height` changed by `overflow`, how far the
+/// content ends below (positive) or above (negative) the bottom of the area it scrolls in, no
+/// taller than `room`, the height below the window's top, less a margin.
+fn content_size(height: Pixels, overflow: Pixels, room: Pixels) -> Size<Pixels> {
+    size(WIDTH, (height + overflow).min(room - WORK_AREA_MARGIN)).max(&SMALLEST)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_taller_than_its_content_shrinks_to_it() {
+        let fitted = content_size(px(992.0), px(-310.0), px(1400.0));
+        assert_eq!(fitted, size(WIDTH, px(682.0)));
+    }
+
+    #[test]
+    fn a_window_shorter_than_its_content_grows_to_it_as_far_as_the_work_area_allows() {
+        assert_eq!(
+            content_size(px(620.0), px(200.0), px(1400.0)),
+            size(WIDTH, px(820.0))
+        );
+        assert_eq!(
+            content_size(px(620.0), px(900.0), px(1000.0)),
+            size(WIDTH, px(1000.0) - WORK_AREA_MARGIN)
+        );
     }
 }
