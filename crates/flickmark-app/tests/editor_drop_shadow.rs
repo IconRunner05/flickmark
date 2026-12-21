@@ -1,10 +1,11 @@
 //! The dark shadow the editor's image card casts fades without flat bands of one colour, read
 //! from the screen's pixels along a row out of each side of a small light capture and down a
-//! column below it, and reaches the card, read along the row just under the capture, where the
-//! shadow falls below the card. The capture is the light solid window's colour inside a
-//! one-pixel dark border, so the glow, which takes the capture's average colour, matches the
-//! window and only the drop shadow shows. Run as for `accessibility`: GPUI owns the window's thread, and the
-//! checks run on a second thread that ends the process with the verdict.
+//! column below it, and reaches the card, read at two points on the row just under the
+//! capture, where the shadow falls below the card. The capture is the light solid window's
+//! colour inside a one-pixel dark border, so the glow, which takes the capture's average
+//! colour, matches the window and only the drop shadow shows. Run as for `accessibility`: GPUI
+//! owns the window's thread, and the checks run on a second thread that ends the process with
+//! the verdict.
 
 #[expect(dead_code, reason = "each test uses part of the harness")]
 mod on_screen;
