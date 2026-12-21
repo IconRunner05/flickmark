@@ -1,14 +1,14 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use flickmark_core::{Color, KeyAction, Tool};
+use flickmark_core::{KeyAction, Tool};
 use gpui::{
     AnyElement, Bounds, BoxShadow, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Rgba, Role, StatefulInteractiveElement, Styled, Window, div, hsla, point, px,
+    Role, StatefulInteractiveElement, Styled, Window, div, hsla, point, px,
 };
 
+use super::glow::Pieces;
 use super::{EditorView, Held, update_while_open};
-use crate::canvas::rgba;
 use crate::placement::{ActualScale, CARD_INSET, canvas_size, fitted_placement, shown_area};
 use crate::theme::Theme;
 use crate::zoom_panel::{OnPanelInput, PanelInput, Viewport, scrollbars, zoom_panel};
@@ -127,17 +127,17 @@ impl EditorView {
     }
 }
 
-/// How strongly the capture's colour glows round its card.
-const GLOW_ALPHA: f32 = 0.28;
+/// The radius of the image card's rounded corners.
+pub(super) const CARD_ROUNDING: Pixels = px(10.0);
 
 /// The image on a card with rounded corners and a soft shadow, the window showing
-/// round it on the left, right and below, with `zoom` over it and a soft `glow` of the
-/// capture's colour round it. The card backs only `backing`, the part of the canvas the
+/// round it on the left, right and below, with `zoom` over it and `glow`, when there is one,
+/// round it. The card backs only `backing`, the part of the canvas the
 /// image covers, so the window's glass or solid surface shows round a zoomed-out image.
 pub(super) fn image_card(
     canvas: impl IntoElement,
     zoom: Vec<AnyElement>,
-    glow: Color,
+    glow: Option<Rc<Pieces>>,
     backing: Bounds<Pixels>,
     theme: Theme,
 ) -> impl IntoElement {
@@ -147,6 +147,17 @@ pub(super) fn image_card(
         .relative()
         .px(CARD_INSET)
         .pb(CARD_INSET)
+        .children(glow.map(|glow| {
+            gpui::canvas(
+                |_, _, _| {},
+                move |card, (), window, _| glow.paint(card, window),
+            )
+            .absolute()
+            .left(CARD_INSET + backing.origin.x)
+            .top(backing.origin.y)
+            .w(backing.size.width)
+            .h(backing.size.height)
+        }))
         .child(
             div()
                 .absolute()
@@ -154,28 +165,15 @@ pub(super) fn image_card(
                 .top(backing.origin.y)
                 .w(backing.size.width)
                 .h(backing.size.height)
-                .rounded(px(10.0))
+                .rounded(CARD_ROUNDING)
                 .bg(theme.card)
-                .shadow(theme.shadows(vec![
-                    BoxShadow {
-                        color: Rgba {
-                            a: GLOW_ALPHA,
-                            ..rgba(glow)
-                        }
-                        .into(),
-                        offset: point(px(0.0), px(0.0)),
-                        blur_radius: px(90.0),
-                        spread_radius: px(0.0),
-                        inset: false,
-                    },
-                    BoxShadow {
-                        color: hsla(0.0, 0.0, 0.0, 0.35),
-                        offset: point(px(0.0), px(12.0)),
-                        blur_radius: px(32.0),
-                        spread_radius: px(0.0),
-                        inset: false,
-                    },
-                ])),
+                .shadow(theme.shadows(vec![BoxShadow {
+                    color: hsla(0.0, 0.0, 0.0, 0.35),
+                    offset: point(px(0.0), px(12.0)),
+                    blur_radius: px(32.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                }])),
         )
         .child(
             div()
@@ -184,7 +182,7 @@ pub(super) fn image_card(
                 .aria_label("Screenshot")
                 .size_full()
                 .relative()
-                .rounded(px(10.0))
+                .rounded(CARD_ROUNDING)
                 .overflow_hidden()
                 .child(canvas)
                 .children(zoom),

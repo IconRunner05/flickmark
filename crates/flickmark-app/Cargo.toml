@@ -89,6 +89,10 @@ harness = false
 name = "window_fits_content"
 harness = false
 
+[[test]]
+name = "editor_glow"
+harness = false
+
 [dependencies]
 flickmark-core.workspace = true
 flickmark-render.workspace = true

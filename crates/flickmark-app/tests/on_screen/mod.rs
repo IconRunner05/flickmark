@@ -206,6 +206,25 @@ pub fn poll<T>(mut found: impl FnMut(&[Element]) -> Result<T, String>) -> Result
     }
 }
 
+/// The accessible name of the editor's image card, which a button of the same name in the
+/// toolbar shares.
+pub const SCREENSHOT: &str = "Screenshot";
+
+/// The control named `name` in `controls`, the image card rather than the toolbar's button
+/// for [`SCREENSHOT`].
+///
+/// # Errors
+///
+/// The reason, when no control has that name.
+pub fn named<'a>(controls: &'a [Element], name: &str) -> Result<&'a Element, String> {
+    controls
+        .iter()
+        .find(|control| {
+            control.name == name && (name != SCREENSHOT || control.kind == ControlKind::Image)
+        })
+        .ok_or_else(|| format!("no control named {name}"))
+}
+
 /// Picks the tool named `tool` as a person does: a click on its group's button opens the
 /// group's menu, and a click on the menu's row of that name picks it.
 pub fn pick_tool(tool: &str) -> Result<(), String> {

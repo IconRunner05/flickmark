@@ -233,7 +233,16 @@ impl Theme {
 
     /// `shadows`, or none in a high-contrast theme.
     pub(crate) fn shadows(self, shadows: Vec<BoxShadow>) -> Vec<BoxShadow> {
-        if self.flat { Vec::new() } else { shadows }
+        if self.has_shadows() {
+            shadows
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Whether things cast shadows and glow: never in a high-contrast theme.
+    pub(crate) fn has_shadows(self) -> bool {
+        !self.flat
     }
 
     /// Whether panels over the capture frost it: on a glass window, never in high contrast.

@@ -2,6 +2,7 @@
 pub(crate) mod bench_hooks;
 mod card;
 mod delivery;
+mod glow;
 mod input;
 mod opening;
 mod spelling;
@@ -12,9 +13,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use flickmark_core::{
-    CaptureDisplaySize, Color, ColorValue, Command, CommandError, CopiedShape, Cropping, Document,
-    Drag, History, KeyAction, LineDraft, Looks, PointF, Property, PropertyError, RectF, Restack,
-    Shape, ShapeId, TextBlockError, TextEditError, TextOrigin, Tool,
+    CaptureDisplaySize, ColorValue, Command, CommandError, CopiedShape, Cropping, Document, Drag,
+    History, KeyAction, LineDraft, Looks, PointF, Property, PropertyError, RectF, Restack, Shape,
+    ShapeId, TextBlockError, TextEditError, TextOrigin, Tool,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -24,6 +25,7 @@ use gpui::{
 };
 
 use self::card::image_card;
+use self::glow::Glow;
 use crate::canvas::{OnPointer, Overlay, PaintOver, Previews, document_canvas, render_image};
 use crate::caption::{CaptionRow, min_width};
 use crate::frost::Frost;
@@ -142,8 +144,8 @@ struct EditorView {
     /// The part of the image the window was last sized round, none until its first frame sizes
     /// it at the scale of the monitor it ended on.
     sized_for: Option<RectF>,
-    /// The capture's average colour, which glows round the image card.
-    glow: Color,
+    /// The capture's average colour glowing round the image card.
+    glow: Glow,
     /// While a press on the minimap or a scrollbar is held, its drags pan the view.
     held: Option<Held>,
     /// After the picker's "From image", the colour setting the next press on the screenshot
@@ -203,7 +205,7 @@ impl EditorView {
         let document = document.with_dim(looks.look(Tool::Spotlight).dim());
         let frost = Frost::new(Arc::clone(document.base()), Rc::clone(&log), window, cx);
         Self {
-            glow: document.base().average_color(),
+            glow: Glow::new(document.base().average_color(), Rc::clone(&log)),
             base: render_image(document.base()),
             document: Rc::new(document.clone()),
             history: History::new(document),
@@ -682,6 +684,7 @@ impl Render for EditorView {
         );
         let zoom = self.zoom_controls(window, theme, cx);
         let backing = self.backing(window);
+        let glow = theme.has_shadows().then(|| self.glow.pieces(window));
         div()
             .id("editor")
             .role(Role::Application)
@@ -711,7 +714,7 @@ impl Render for EditorView {
                     .when(self.sampling.is_some(), Styled::cursor_crosshair)
                     .child(canvas.size_full()),
                 zoom,
-                self.glow,
+                glow,
                 backing,
                 theme,
             ))

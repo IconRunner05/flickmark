@@ -15,13 +15,11 @@ use std::thread;
 use std::time::Instant;
 
 use flickmark_core::{Monitor, Rect};
-use flickmark_win::accessibility::{ControlKind, Element};
 use flickmark_win::capture::{RECT, monitor_of};
-use on_screen::{PATIENCE, finish, grey, open_editor_from, poll};
+use on_screen::{PATIENCE, SCREENSHOT, finish, grey, named, open_editor_from, poll};
 
 const TEST: &str = "an_editor_opens_at_the_size_of_its_content_on_its_monitor";
 const EDITOR: &str = "Flickmark editor";
-const SCREENSHOT: &str = "Screenshot";
 /// Physical pixels a measured edge may differ by: GPUI rounds DIPs to device pixels.
 const ROUNDING: i32 = 2;
 /// Physical pixels GPUI's window-frame bookkeeping can add: after a hop to a monitor of another
@@ -130,15 +128,6 @@ fn check(image: (i32, i32), centred: bool) -> Result<(), String> {
         }
         Ok(())
     })
-}
-
-fn named<'a>(controls: &'a [Element], name: &str) -> Result<&'a Element, String> {
-    controls
-        .iter()
-        .find(|control| {
-            control.name == name && (name != SCREENSHOT || control.kind == ControlKind::Image)
-        })
-        .ok_or_else(|| format!("no control named {name}"))
 }
 
 fn width(bounds: Rect) -> i32 {
