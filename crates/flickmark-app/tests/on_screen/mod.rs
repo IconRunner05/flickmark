@@ -2,6 +2,7 @@
 //! and real input. GPUI owns the main thread, so each test has no harness: its checks run on a
 //! second thread that ends the process with the verdict.
 
+pub mod fade;
 pub mod spelling;
 
 use std::error::Error as _;

@@ -1,13 +1,13 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use flickmark_core::{KeyAction, Tool};
+use flickmark_core::{Color, KeyAction, Tool};
 use gpui::{
-    AnyElement, Bounds, BoxShadow, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Role, StatefulInteractiveElement, Styled, Window, div, hsla, point, px,
+    AnyElement, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Role,
+    StatefulInteractiveElement, Styled, Window, div, point, px,
 };
 
-use super::glow::Pieces;
+use super::shadow::{Look, Pieces};
 use super::{EditorView, Held, update_while_open};
 use crate::placement::{ActualScale, CARD_INSET, canvas_size, fitted_placement, shown_area};
 use crate::theme::Theme;
@@ -130,14 +130,41 @@ impl EditorView {
 /// The radius of the image card's rounded corners.
 pub(super) const CARD_ROUNDING: Pixels = px(10.0);
 
-/// The image on a card with rounded corners and a soft shadow, the window showing
-/// round it on the left, right and below, with `zoom` over it and `glow`, when there is one,
-/// round it. The card backs only `backing`, the part of the canvas the
-/// image covers, so the window's glass or solid surface shows round a zoomed-out image.
+/// The card's glow, in the capture's average `color`, under its drop shadow.
+pub(super) fn glow(color: Color) -> Look {
+    Look {
+        color,
+        strength: 0.28,
+        blur: 90.0,
+        drop: 0.0,
+        rounding: f32::from(CARD_ROUNDING),
+    }
+}
+
+/// The card's dark shadow, falling a little below it.
+pub(super) fn drop_shadow() -> Look {
+    Look {
+        color: Color {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 255,
+        },
+        strength: 0.35,
+        blur: 32.0,
+        drop: 12.0,
+        rounding: f32::from(CARD_ROUNDING),
+    }
+}
+
+/// The image on a card with rounded corners, the window showing round it on the left, right and
+/// below, with `zoom` over it and `shadows`, painted in order, under it. The card backs only
+/// `backing`, the part of the canvas the image covers, so the window's glass or solid surface
+/// shows round a zoomed-out image.
 pub(super) fn image_card(
     canvas: impl IntoElement,
     zoom: Vec<AnyElement>,
-    glow: Option<Rc<Pieces>>,
+    shadows: Vec<Rc<Pieces>>,
     backing: Bounds<Pixels>,
     theme: Theme,
 ) -> impl IntoElement {
@@ -147,17 +174,21 @@ pub(super) fn image_card(
         .relative()
         .px(CARD_INSET)
         .pb(CARD_INSET)
-        .children(glow.map(|glow| {
+        .child(
             gpui::canvas(
                 |_, _, _| {},
-                move |card, (), window, _| glow.paint(card, window),
+                move |card, (), window, _| {
+                    for shadow in &shadows {
+                        shadow.paint(card, window);
+                    }
+                },
             )
             .absolute()
             .left(CARD_INSET + backing.origin.x)
             .top(backing.origin.y)
             .w(backing.size.width)
-            .h(backing.size.height)
-        }))
+            .h(backing.size.height),
+        )
         .child(
             div()
                 .absolute()
@@ -166,14 +197,7 @@ pub(super) fn image_card(
                 .w(backing.size.width)
                 .h(backing.size.height)
                 .rounded(CARD_ROUNDING)
-                .bg(theme.card)
-                .shadow(theme.shadows(vec![BoxShadow {
-                    color: hsla(0.0, 0.0, 0.0, 0.35),
-                    offset: point(px(0.0), px(12.0)),
-                    blur_radius: px(32.0),
-                    spread_radius: px(0.0),
-                    inset: false,
-                }])),
+                .bg(theme.card),
         )
         .child(
             div()

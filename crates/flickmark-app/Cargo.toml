@@ -93,6 +93,10 @@ harness = false
 name = "editor_glow"
 harness = false
 
+[[test]]
+name = "editor_drop_shadow"
+harness = false
+
 [dependencies]
 flickmark-core.workspace = true
 flickmark-render.workspace = true
