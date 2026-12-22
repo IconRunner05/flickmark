@@ -44,8 +44,8 @@ impl Flattened {
 
 /// The document's final pixels: the base image with every shape drawn on it in order, cut to
 /// the crop, outside any spotlight dimmed first. Copy and save both export these
-/// pixels; an opaque base with nothing drawn and no crop is exported as it is, uncopied. Text shapes are painted from `masks`, their glyph coverage as DirectWrite
-/// rasterised it.
+/// pixels; an opaque base with nothing drawn and no crop is exported as it is, uncopied.
+/// Text shapes are painted from `masks`, their glyph coverage as DirectWrite rasterised it.
 ///
 /// # Errors
 ///
