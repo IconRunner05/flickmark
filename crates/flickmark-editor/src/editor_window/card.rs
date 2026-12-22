@@ -251,7 +251,6 @@ pub(super) fn image_card(
                 .aria_label("Screenshot")
                 .size_full()
                 .relative()
-                .rounded(CARD_ROUNDING)
                 .overflow_hidden()
                 .child(canvas)
                 .children(zoom),

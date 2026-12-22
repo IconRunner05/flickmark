@@ -630,6 +630,43 @@ mod tests {
     }
 
     #[test]
+    fn an_opaque_capture_exports_with_its_own_square_corners() {
+        let mut history = history(numbered());
+        history
+            .apply(Command::Add {
+                shape: Shape::Highlight {
+                    rect: RectF {
+                        x: 1.0,
+                        y: 1.0,
+                        width: 2.0,
+                        height: 1.0,
+                    },
+                    strength: HighlightStrength::Strong,
+                },
+                style: Style::new(
+                    Color {
+                        r: 0,
+                        g: 0,
+                        b: 0,
+                        a: 255,
+                    },
+                    1.0,
+                ),
+            })
+            .unwrap();
+        let flat = flatten(history.document(), &TextMasks::default()).unwrap();
+        let base = numbered();
+        for (x, y) in [
+            (0, 0),
+            (WIDTH - 1, 0),
+            (0, HEIGHT - 1),
+            (WIDTH - 1, HEIGHT - 1),
+        ] {
+            assert_eq!(pixel(flat.image(), x, y), pixel(&base, x, y), "{x},{y}");
+        }
+    }
+
+    #[test]
     fn highlight_multiplies_the_image_under_it() {
         let mut history = history(uniform([200, 100, 50, 255]));
         history
