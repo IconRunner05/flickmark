@@ -17,6 +17,9 @@ raw-window-handle = "0.6.2"
 smallvec = "1.16.4"
 thiserror = "2.0.21"
 
+[dev-dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "14b7b0ef3764d62a85070c8b5ccea105a2ad3235", default-features = false, features = ["test-support"] }
+
 [features]
 # What the text drift test measures with; never in flickmark.exe.
 drift-test = []
