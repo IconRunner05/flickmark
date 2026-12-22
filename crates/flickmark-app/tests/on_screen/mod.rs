@@ -106,6 +106,7 @@ pub fn open_editor_from(
         monitor,
         Outputs::new(
             |_, _, landed| landed(Err(DeliveryError::ClipboardBusy)),
+            |_| {},
             || Ok((PathBuf::new(), String::new())),
             |_, _| Err(DeliveryError::ClipboardBusy),
         ),

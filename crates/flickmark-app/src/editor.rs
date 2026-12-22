@@ -27,6 +27,10 @@ pub(super) fn open_editor(
         monitor,
         flickmark_editor::Outputs::new(
             editor_deliver(session, Rc::new(offloader(cx.to_async()))),
+            {
+                let warning = Rc::clone(session);
+                move |error| warning.warn(Warning::Refused(&error))
+            },
             editor_save_as_start(session),
             editor_save_to(session),
         ),

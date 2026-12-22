@@ -25,7 +25,7 @@ use gpui::{
 };
 
 use self::card::{Capture, drop_shadow, glow, image_card};
-use self::delivery::Landings;
+use self::delivery::Delivery;
 use self::shadow::Shadow;
 use crate::canvas::{OnPointer, Overlay, PaintOver, Previews, document_canvas, render_image};
 use crate::caption::{CaptionRow, min_width};
@@ -161,9 +161,7 @@ struct EditorView {
     /// Why the last edit was refused, until the next press.
     notice: Option<SharedString>,
     /// Absent in the bench window, which has nowhere to send the screenshot.
-    outputs: Option<Outputs>,
-    /// Copies and saves on their way, shown as each lands.
-    landings: Landings,
+    delivery: Option<Delivery>,
     /// The Save As dialog while it is open.
     save_as: Option<Task<()>>,
     /// Waits for the spell checker's answer about the open box's text.
@@ -211,7 +209,7 @@ impl EditorView {
         let looks = remembered_looks(cx);
         let document = document.with_dim(looks.look(Tool::Spotlight).dim());
         let frost = Frost::new(Arc::clone(document.base()), Rc::clone(&log), window, cx);
-        let landings = Landings::new(Rc::clone(&log), cx);
+        let delivery = outputs.map(|outputs| Delivery::new(outputs, Rc::clone(&log), cx));
         Self {
             capture: Capture::of(document.base()),
             glow: Shadow::new(glow(document.base().average_color()), Rc::clone(&log)),
@@ -243,8 +241,7 @@ impl EditorView {
             space_held: false,
             pan: None,
             notice: None,
-            outputs,
-            landings,
+            delivery,
             save_as: None,
             spell_check: None,
             suggesting: None,
