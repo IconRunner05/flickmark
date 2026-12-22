@@ -22,6 +22,8 @@ use crate::toolbar::automation::{self, Change, Mirror};
 use crate::toolbar::{self, Layout, options};
 
 mod keys;
+#[cfg(feature = "field-test")]
+pub(crate) use keys::taken_by_others;
 mod picking;
 mod window;
 

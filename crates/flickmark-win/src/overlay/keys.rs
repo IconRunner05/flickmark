@@ -80,3 +80,23 @@ pub(super) fn free_keys(first: HWND) {
         let _ = unsafe { UnregisterHotKey(Some(first), id) };
     }
 }
+
+/// Each overlay key that another registration holds, as `modifiers+vk`, both in hex: a thread
+/// hotkey for it is refused.
+#[cfg(feature = "field-test")]
+pub(crate) fn taken_by_others() -> Vec<String> {
+    const PROBE: i32 = 0xBFFE;
+    KEYS.iter()
+        .filter(|(modifiers, key, _)| {
+            // SAFETY: a thread hotkey needs no window; a granted one is released at once.
+            unsafe {
+                if RegisterHotKey(None, PROBE, *modifiers, u32::from(key.0)).is_err() {
+                    return true;
+                }
+                UnregisterHotKey(None, PROBE).expect("the probe hotkey was just registered");
+            }
+            false
+        })
+        .map(|(modifiers, key, _)| format!("{:#x}+{:#04x}", modifiers.0 & !MOD_NOREPEAT.0, key.0))
+        .collect()
+}

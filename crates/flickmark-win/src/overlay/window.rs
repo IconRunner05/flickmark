@@ -2,7 +2,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use flickmark_core::box_handles;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{
+    D2DERR_RECREATE_TARGET, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE};
 use windows::Win32::Graphics::Direct2D::{
     D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, ID2D1Bitmap, ID2D1Factory,
@@ -359,6 +361,38 @@ pub(super) fn open_window(
     }
 }
 
+/// What a paint's result leads to: when Direct2D has lost its device, the window's surface is
+/// made again from its frozen capture and drawn once; a failure of that draw, or any other
+/// failure, is reported, so a device that stays lost is not rebuilt again and again.
+fn painted(surface: &Surface, window: HWND, drawn: windows::core::Result<()>) {
+    let Err(error) = drawn else {
+        return;
+    };
+    if error.code() != D2DERR_RECREATE_TARGET {
+        return surface.shared.send(OverlayEvent::DrawFailed(error));
+    }
+    let capture = &surface.shared.captures[surface.capture_index];
+    let rebuilt = crate::render_target::factory().and_then(|factory| {
+        let rebuilt = self::surface(
+            &factory,
+            window,
+            surface.capture_index,
+            (capture.frame.width(), capture.frame.height()),
+            &surface.shared,
+            surface.toolbar.borrow().is_some(),
+            &mut Stages::new(),
+        )?;
+        rebuilt.draw()?;
+        Ok(rebuilt)
+    });
+    match rebuilt {
+        // SAFETY: nothing borrows an overlay window's Surface through `attached`, and the
+        // message being handled keeps its own count of the old one.
+        Ok(rebuilt) => unsafe { window_state::replace(window, Rc::new(rebuilt)) },
+        Err(error) => surface.shared.send(OverlayEvent::DrawFailed(error)),
+    }
+}
+
 /// Pays Direct2D's and DirectWrite's one-time start-up on this thread, on a window that is
 /// never shown, so the first overlay does not.
 pub(super) fn prewarm(
@@ -494,9 +528,7 @@ unsafe extern "system" fn window_procedure(
             let drawn = surface.draw();
             // SAFETY: matches the BeginPaint above.
             let _ = unsafe { EndPaint(window, &raw const paint) };
-            if let Err(error) = drawn {
-                surface.shared.send(OverlayEvent::DrawFailed(error));
-            }
+            painted(&surface, window, drawn);
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
@@ -542,5 +574,46 @@ unsafe extern "system" fn window_procedure(
         }
         // SAFETY: forwarding an unhandled message to the default procedure.
         _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use windows::Win32::UI::WindowsAndMessaging::WM_NULL;
+
+    use super::*;
+    use crate::overlay::tests::{monitor, screen};
+    use crate::overlay::{Opening, Overlay};
+
+    #[test]
+    fn a_lost_device_makes_the_surface_again_from_the_frozen_capture_and_warns_of_nothing() {
+        let _screen = screen();
+        let warned = Rc::new(Cell::new(false));
+        let heard = Rc::clone(&warned);
+        let overlay = Overlay::show(
+            &Rc::new(vec![monitor()]),
+            Opening::default(),
+            Vec::new,
+            move |event| {
+                if let OverlayEvent::DrawFailed(_) = event {
+                    heard.set(true);
+                }
+            },
+        )
+        .expect("the overlay opens");
+        let window = overlay.windows[0];
+        // SAFETY: every overlay window holds a Surface.
+        let lost = unsafe { window_state::for_message::<Surface>(window, WM_NULL) }
+            .expect("the window holds a surface");
+        painted(&lost, window, Err(D2DERR_RECREATE_TARGET.into()));
+        // SAFETY: as above.
+        let made_again = unsafe { window_state::for_message::<Surface>(window, WM_NULL) }
+            .expect("the window holds a surface");
+        assert!(!Rc::ptr_eq(&lost, &made_again), "the surface is made again");
+        made_again.draw().expect("the surface made again draws");
+        drop(overlay);
+        assert!(!warned.get(), "a lost device is not a warning");
     }
 }

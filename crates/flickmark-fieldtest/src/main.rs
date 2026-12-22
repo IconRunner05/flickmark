@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use flickmark_editor::{BenchReport, bench};
 use flickmark_win::allocator::WipingAllocator;
+use flickmark_win::field_test::device_loss::overlay_draws_on_after_a_device_reset;
 use flickmark_win::field_test::dpi::{
     copy_at_scale, set_monitor_scale, set_scale, wait_for_monitors,
 };
@@ -64,22 +65,12 @@ fn main() {
         [_, flag] if flag == "--entered" => std::process::exit(print_entered()),
         [_, flag] if flag == "--start-split" => std::process::exit(start_split()),
         [_, flag] if flag == "--freed-memory" => std::process::exit(freed_memory()),
+        [_, flag, seconds] if flag == "--device-loss" => std::process::exit(device_loss(seconds)),
         [_, flag, log] if flag == "--overlays" || flag == "--editor" => {
             std::process::exit(after_start(flag, Path::new(log)))
         }
         [_, flag, times, log] if flag == "--copies-while-watched" => {
-            let Ok(times) = times.parse() else {
-                eprintln!("--copies-while-watched takes a count, not {times:?}");
-                std::process::exit(2);
-            };
-            let copied = copies_while_watched(times, COPY_TIMEOUT, || {
-                perf_lines(Path::new(log), "copy", "copied_ms")
-            });
-            println!("{copied} of {times} copies reached the clipboard while it was watched");
-            if copied < times {
-                std::process::exit(1);
-            }
-            return;
+            std::process::exit(copies_watched(times, log))
         }
         [_, flag, width, height, step, dpi] if flag == "--set-scale" => {
             let (Ok(width), Ok(height), Ok(step), Ok(dpi)) =
@@ -121,7 +112,8 @@ fn main() {
                  [--copy COPY_OUTPUT] [--bench REPORT] \
                  | --set-scale WIDTH HEIGHT STEP DPI | --copy-at-scale WIDTH HEIGHT DPI LOG \
                  | --monitors COUNT | --set-monitor-scale DEVICE DPI \
-                 | --copies-while-watched COUNT LOG | --freed-memory"
+                 | --copies-while-watched COUNT LOG | --freed-memory \
+                 | --device-loss SECONDS"
             );
             std::process::exit(2);
         }
@@ -221,6 +213,39 @@ fn freed_memory() -> i32 {
     match freed_blocks_are_wiped() {
         Ok(()) => {
             println!("Freed and moved blocks reach the heap as zeros");
+            0
+        }
+        Err(error) => {
+            eprintln!("FAIL: {error}");
+            1
+        }
+    }
+}
+
+/// `--copies-while-watched COUNT LOG`: whether COUNT full-screen copies reach the clipboard
+/// while another thread reads it on every change.
+fn copies_watched(times: &str, log: &str) -> i32 {
+    let Ok(times) = times.parse() else {
+        eprintln!("--copies-while-watched takes a count, not {times:?}");
+        return 2;
+    };
+    let copied = copies_while_watched(times, COPY_TIMEOUT, || {
+        perf_lines(Path::new(log), "copy", "copied_ms")
+    });
+    println!("{copied} of {times} copies reached the clipboard while it was watched");
+    i32::from(copied < times)
+}
+
+/// `--device-loss SECONDS`: whether an open overlay draws on, with no warning, after a
+/// graphics device reset forced from outside within SECONDS.
+fn device_loss(seconds: &str) -> i32 {
+    let Ok(seconds) = seconds.parse() else {
+        eprintln!("FAIL: SECONDS is a whole number of seconds");
+        return 2;
+    };
+    match overlay_draws_on_after_a_device_reset(Duration::from_secs(seconds)) {
+        Ok(after) => {
+            println!("The overlay drew on after the device reset {after:?} after it opened");
             0
         }
         Err(error) => {

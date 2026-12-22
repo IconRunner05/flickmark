@@ -17,6 +17,24 @@ pub(crate) unsafe fn attach<T>(window: HWND, state: Rc<T>) {
     unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, Rc::into_raw(state) as isize) };
 }
 
+/// Stores `state` on `window` in place of the state [`attach`] stored, giving up the window's
+/// count of the old one; a message still running on the old state keeps its own count.
+///
+/// # Safety
+///
+/// `T` is the type [`attach`] stored on `window`, and no borrow from [`attached`] of the old
+/// state lives.
+pub(crate) unsafe fn replace<T>(window: HWND, state: Rc<T>) {
+    // SAFETY: the caller's window holds an Rc<T> from attach; it is swapped for the new one and
+    // its count given up once.
+    unsafe {
+        let old = SetWindowLongPtrW(window, GWLP_USERDATA, Rc::into_raw(state) as isize);
+        if old != 0 {
+            drop(Rc::from_raw(old as *const T));
+        }
+    }
+}
+
 /// The state [`attach`] stored on `window`, with a count of its own for `message`, so a drop of
 /// the window's owner while the message runs frees the state only once the message returns.
 /// `None` before [`attach`], and for `WM_NCDESTROY`, which gives up the window's count.
