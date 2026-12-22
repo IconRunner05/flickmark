@@ -1,12 +1,12 @@
-use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::cell::{Cell, OnceCell};
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use flickmark_core::{RectF, RgbaImage};
+use flickmark_core::RgbaImage;
 use gpui::{
     App, Bounds, Canvas, Corners, Global, Pixels, RenderImage, Styled, Window, WindowId, canvas,
-    fill, px, size,
+    fill, px,
 };
 
 use crate::Log;
@@ -15,21 +15,19 @@ use crate::theme::Theme;
 
 /// The longest side of the blurred copy of the capture panels float on.
 const GLASS_SIDE: u32 = 640;
-/// How many pieces of glass a window keeps on the GPU: one per open panel, with room to spare.
-const PIECES_KEPT: usize = 4;
 
 /// A capture's frosted glass for the panels floating over it in its editor window: where the
-/// capture shows, and a blurred copy of it, made the first time a panel needs it. Panels and the
-/// canvas find it through the window they paint in while this is held.
+/// capture shows, and a blurred copy of it, made and uploaded the first time a panel needs it.
+/// Each panel shows the part of it under the panel. Panels and the canvas find it through the
+/// window they paint in while this is held.
 pub(crate) struct Frost {
     _state: Rc<FrostState>,
 }
 
 struct FrostState {
     capture: Arc<RgbaImage>,
-    glass: OnceCell<Option<RgbaImage>>,
+    glass: OnceCell<Option<Arc<RenderImage>>>,
     shown: Cell<Option<Shown>>,
-    pieces: RefCell<VecDeque<Piece>>,
     log: Log,
 }
 
@@ -39,13 +37,6 @@ struct FrostState {
 struct Shown {
     image: Bounds<Pixels>,
     visible: Bounds<Pixels>,
-}
-
-/// The glass under one panel, kept while the panel and the capture stay where they are.
-struct Piece {
-    at: Bounds<Pixels>,
-    shown: Shown,
-    image: Arc<RenderImage>,
 }
 
 /// The editor windows' frost, for panels to find by the window they paint in.
@@ -61,7 +52,6 @@ impl Frost {
             capture,
             glass: OnceCell::new(),
             shown: Cell::new(None),
-            pieces: RefCell::new(VecDeque::new()),
             log,
         });
         let frosts = &mut cx.default_global::<Frosts>().0;
@@ -117,7 +107,7 @@ impl FrostState {
         if at.size.width <= px(0.0) || at.size.height <= px(0.0) {
             return;
         }
-        let Some(image) = self.piece(at, shown, window) else {
+        let Some(glass) = self.glass() else {
             return;
         };
         // A corner of the glass is rounded only where it is the panel's own corner.
@@ -138,71 +128,22 @@ impl FrostState {
             bottom_left: round(bottom && left),
         };
         if window
-            .paint_image(at, at, corners, image, 0, false)
+            .paint_image(at, shown.image, corners, glass, 0, false)
             .is_err()
         {
             (self.log)("panel_glass not_painted");
         }
     }
 
-    /// The glass for `at`, kept from an earlier frame where nothing moved, otherwise made now at
-    /// the window's pixel density.
-    fn piece(
-        &self,
-        at: Bounds<Pixels>,
-        shown: Shown,
-        window: &mut Window,
-    ) -> Option<Arc<RenderImage>> {
-        let mut pieces = self.pieces.borrow_mut();
-        if let Some(piece) = pieces
-            .iter()
-            .find(|piece| piece.at == at && piece.shown == shown)
-        {
-            return Some(Arc::clone(&piece.image));
-        }
-        let glass = self
-            .glass
+    /// The glass, blurred from the capture the first time it is asked for.
+    fn glass(&self) -> Option<Arc<RenderImage>> {
+        self.glass
             .get_or_init(|| {
                 flickmark_render::frosted(&self.capture, GLASS_SIDE)
                     .inspect_err(|_| (self.log)("panel_glass not_made"))
                     .ok()
+                    .map(|glass| render_image(&glass))
             })
-            .as_ref()?;
-        let to_glass = |length: Pixels, image_length: Pixels, glass_length: u32| {
-            #[expect(clippy::cast_precision_loss, reason = "the glass is at most 640 px")]
-            let glass_length = glass_length as f32;
-            f32::from(length) / f32::from(image_length) * glass_length
-        };
-        let image = shown.image;
-        let area = RectF {
-            x: to_glass(at.left() - image.left(), image.size.width, glass.width()),
-            y: to_glass(at.top() - image.top(), image.size.height, glass.height()),
-            width: to_glass(at.size.width, image.size.width, glass.width()),
-            height: to_glass(at.size.height, image.size.height, glass.height()),
-        };
-        let device = size(at.size.width, at.size.height).scale(window.scale_factor());
-        // A panel is a few hundred pixels across, so its device size fits in u32.
-        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let (width, height) = (
-            device.width.as_f32().ceil() as u32,
-            device.height.as_f32().ceil() as u32,
-        );
-        let Ok(sampled) = flickmark_render::resampled(glass, area, width, height) else {
-            (self.log)("panel_glass not_sampled");
-            return None;
-        };
-        let image = render_image(&sampled);
-        if pieces.len() == PIECES_KEPT
-            && let Some(old) = pieces.pop_front()
-            && window.drop_image(old.image).is_err()
-        {
-            (self.log)("panel_glass not_dropped");
-        }
-        pieces.push_back(Piece {
-            at,
-            shown,
-            image: Arc::clone(&image),
-        });
-        Some(image)
+            .clone()
     }
 }

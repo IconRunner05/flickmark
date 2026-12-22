@@ -1,4 +1,4 @@
-use flickmark_core::{RectF, RgbaImage};
+use flickmark_core::RgbaImage;
 use image::{ImageBuffer, Rgba, imageops};
 
 use crate::Error;
@@ -44,67 +44,6 @@ pub fn frosted(image: &RgbaImage, max_side: u32) -> Result<RgbaImage, Error> {
         }
     }
     RgbaImage::new(small.width(), small.height(), pixels.concat()).map_err(Error::Output)
-}
-
-/// `area` of `image`, in its pixels, scaled to `width` by `height` with bilinear sampling; past
-/// the image's edge the edge pixel repeats.
-///
-/// # Errors
-///
-/// [`Error::Output`] if the sampled pixels do not form an image.
-pub fn resampled(
-    image: &RgbaImage,
-    area: RectF,
-    width: u32,
-    height: u32,
-) -> Result<RgbaImage, Error> {
-    let (width, height) = (width.max(1), height.max(1));
-    let columns = samples(area.x, area.width, width, image.width());
-    let rows = samples(area.y, area.height, height, image.height());
-    let source = image.pixels().as_chunks::<4>().0;
-    let stride = image.width() as usize;
-    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
-    for &(top, bottom, down) in &rows {
-        for &(left, right, across) in &columns {
-            let at = |x: usize, y: usize| source[y * stride + x];
-            let (a, b, c, d) = (
-                at(left, top),
-                at(right, top),
-                at(left, bottom),
-                at(right, bottom),
-            );
-            pixels.extend((0..4).map(|channel| {
-                let upper = f32::from(a[channel]) * (1.0 - across) + f32::from(b[channel]) * across;
-                let lower = f32::from(c[channel]) * (1.0 - across) + f32::from(d[channel]) * across;
-                // A blend of bytes stays within 0..=255.
-                #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let blended = (upper * (1.0 - down) + lower * down).round() as u8;
-                blended
-            }));
-        }
-    }
-    RgbaImage::new(width, height, pixels).map_err(Error::Output)
-}
-
-/// For each of `count` samples across `length` pixels from `start`, the two source pixels it
-/// lies between, within `0..side`, and how far it is towards the second.
-fn samples(start: f32, length: f32, count: u32, side: u32) -> Vec<(usize, usize, f32)> {
-    #[expect(clippy::cast_precision_loss, reason = "image sides are far below 2^24")]
-    let last = side.saturating_sub(1) as f32;
-    (0..count)
-        .map(|index| {
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "sample counts are far below 2^24"
-            )]
-            let at = (start + (index as f32 + 0.5) * length / count as f32 - 0.5).clamp(0.0, last);
-            // `at` is clamped into the image, so its floor is a pixel index.
-            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let first = at.floor() as usize;
-            let second = (first + 1).min(side.saturating_sub(1) as usize);
-            (first, second, at - at.floor())
-        })
-        .collect()
 }
 
 /// `image`'s pixels as the `image` crate reads them, without a copy.
@@ -171,35 +110,6 @@ mod tests {
                 "8 px stripes blur to near grey, not {pixel:?}"
             );
         }
-    }
-
-    #[test]
-    fn a_resampled_area_maps_its_corners_to_the_image_and_repeats_the_edge() {
-        let pixels = [[0, 0, 0, 255], [255, 255, 255, 255]].concat();
-        let image = RgbaImage::new(2, 1, pixels).unwrap();
-        let whole = RectF {
-            x: 0.0,
-            y: 0.0,
-            width: 2.0,
-            height: 1.0,
-        };
-        let scaled = resampled(&image, whole, 4, 1).unwrap();
-        let levels: Vec<u8> = scaled
-            .pixels()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|p| p[0])
-            .collect();
-        assert_eq!(levels.first(), Some(&0));
-        assert_eq!(levels.last(), Some(&255));
-        assert!(
-            levels.windows(2).all(|pair| pair[0] <= pair[1]),
-            "{levels:?}"
-        );
-        let past = RectF { x: 5.0, ..whole };
-        let edge = resampled(&image, past, 3, 2).unwrap();
-        assert!(edge.pixels().as_chunks::<4>().0.iter().all(|p| p[0] == 255));
     }
 
     #[test]
