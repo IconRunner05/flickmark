@@ -50,6 +50,7 @@ use flickmark_core::{Hotkey, HotkeyAction};
 use crate::tray::{Request, Tray, running_tray_window};
 
 pub mod dpi;
+pub mod freed_memory;
 
 /// The Windows release, read from the registry.
 #[derive(Debug)]

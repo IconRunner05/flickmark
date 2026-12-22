@@ -229,6 +229,11 @@ jobs:
       - name: Build the field test and the release exe
         run: cargo build --release --locked -p flickmark-fieldtest -p flickmark-app
 
+      # The field test is built with flickmark.exe's release profile and allocator, so this shows
+      # the wipe is still in the optimised code.
+      - name: Freed memory reaches the heap as zeros in the release build
+        run: target/x86_64-pc-windows-msvc/release/flickmark-fieldtest.exe --freed-memory
+
       - name: "Budget: 4K region copy"
         shell: bash
         run: |

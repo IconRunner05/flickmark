@@ -16,6 +16,7 @@ use flickmark_core::{
     Policy, PolicyProblem, RgbaImage, SavingOff, Settings, SettingsProblem, delivery_notice,
 };
 use flickmark_editor::{AsyncApp, WindowSurface, ask_save_path};
+use flickmark_win::allocator::WipingAllocator;
 use flickmark_win::capture::{
     AdapterReport, Copied, Devices, MonitorImage, OutputReport, RECT, black_share,
 };
@@ -46,6 +47,9 @@ use editor::open_editor;
 use memory::IDLE_SAMPLE;
 use settings_window::{open_settings, remember_looks};
 use spelling::use_spelling;
+
+#[global_allocator]
+static ALLOCATOR: WipingAllocator = WipingAllocator::SYSTEM;
 
 fn main() {
     let entered = since_start();

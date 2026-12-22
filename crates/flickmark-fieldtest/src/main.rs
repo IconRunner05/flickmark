@@ -11,9 +11,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use flickmark_editor::{BenchReport, bench};
+use flickmark_win::allocator::WipingAllocator;
 use flickmark_win::field_test::dpi::{
     copy_at_scale, set_monitor_scale, set_scale, wait_for_monitors,
 };
+use flickmark_win::field_test::freed_memory::freed_blocks_are_wiped;
 use flickmark_win::field_test::{
     copies_while_watched, edit_and_close, exit_running_tray, monitors, open_and_cancel_full_screen,
     open_and_cancel_overlays,
@@ -21,6 +23,9 @@ use flickmark_win::field_test::{
 use flickmark_win::log::since_start;
 
 use budgets::Machine;
+
+#[global_allocator]
+static ALLOCATOR: WipingAllocator = WipingAllocator::SYSTEM;
 
 const BENCH_REDRAWS: NonZeroU32 = NonZeroU32::new(600).expect("600 is not zero");
 /// How long Flickmark may take to close its tray window after Exit.
@@ -58,6 +63,7 @@ fn main() {
         [_, flag, log] if flag == "--exit" => std::process::exit(exit_from_tray(Path::new(log))),
         [_, flag] if flag == "--entered" => std::process::exit(print_entered()),
         [_, flag] if flag == "--start-split" => std::process::exit(start_split()),
+        [_, flag] if flag == "--freed-memory" => std::process::exit(freed_memory()),
         [_, flag, log] if flag == "--overlays" || flag == "--editor" => {
             std::process::exit(after_start(flag, Path::new(log)))
         }
@@ -115,7 +121,7 @@ fn main() {
                  [--copy COPY_OUTPUT] [--bench REPORT] \
                  | --set-scale WIDTH HEIGHT STEP DPI | --copy-at-scale WIDTH HEIGHT DPI LOG \
                  | --monitors COUNT | --set-monitor-scale DEVICE DPI \
-                 | --copies-while-watched COUNT LOG"
+                 | --copies-while-watched COUNT LOG | --freed-memory"
             );
             std::process::exit(2);
         }
@@ -206,6 +212,21 @@ fn exit_from_tray(log: &Path) -> i32 {
     }
     println!("Flickmark exited from its tray and logged that the shell removed its icon");
     0
+}
+
+/// `--freed-memory`: whether blocks this exe frees reach the heap as zeros, with the allocator
+/// flickmark.exe uses and its release profile.
+fn freed_memory() -> i32 {
+    match freed_blocks_are_wiped() {
+        Ok(()) => {
+            println!("Freed and moved blocks reach the heap as zeros");
+            0
+        }
+        Err(error) => {
+            eprintln!("FAIL: {error}");
+            1
+        }
+    }
 }
 
 /// Prints how many microseconds this process took to reach `main`, for `--start-split`.
