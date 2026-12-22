@@ -10,12 +10,12 @@ use tiny_skia::{
     Pixmap, PremultipliedColorU8, Rect, Stroke, Transform,
 };
 
+use crate::Error;
 use crate::border::draw_border;
 use crate::gamma::coverage_table;
 use crate::patch::Alone;
 use crate::redact::redact;
 use crate::shadow::cast_shadow;
-use crate::{Error, Patch};
 
 /// A document's final pixels, which only [`flatten`] makes, so [`crate::encode`] can export
 /// nothing else. Nothing outside this crate can make one:
@@ -81,8 +81,10 @@ pub fn flatten(document: &Document, masks: &TextMasks) -> Result<Flattened, Erro
         if entry.style.shadow() {
             let alone = Alone::new(entry, pixmap.width(), pixmap.height(), 0.0, Some(masks))?;
             if let Some(mut alone) = alone {
-                draw(&mut alone.pixmap, entry, alone.masks.as_ref(), alone.at)?;
-                cast_shadow(&mut pixmap, &alone.pixmap, alone.corner());
+                let region = &mut alone.region;
+                let at = region.at();
+                draw(&mut region.pixmap, entry, alone.masks.as_ref(), at)?;
+                cast_shadow(&mut pixmap, &region.pixmap, region.corner());
             }
         }
         draw(&mut pixmap, entry, Some(masks), Transform::identity())?;
@@ -169,88 +171,6 @@ pub(crate) fn covered_pixels(
         span(rect.x, rect.width, width)?,
         span(rect.y, rect.height, height)?,
     ))
-}
-
-/// The pixels of an image that a rectangle touches, premultiplied, with their top left corner
-/// on the image, for drawing one shape alone as the export draws it there.
-pub(crate) struct Covered {
-    left: u32,
-    top: u32,
-    pub(crate) pixmap: Pixmap,
-}
-
-impl Covered {
-    /// The pixels of `image` that `rect` touches; `None` if it touches none.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::TooLarge`] if the covered area exceeds the renderer's size limit.
-    pub(crate) fn of(image: &RgbaImage, rect: RectF) -> Result<Option<Self>, Error> {
-        let Some((columns, rows)) = covered_pixels(rect, image.width(), image.height()) else {
-            return Ok(None);
-        };
-        let (width, height) = (columns.end - columns.start, rows.end - rows.start);
-        let too_large = || Error::TooLarge { width, height };
-        let stride = image.width() as usize * 4;
-        let (start, length) = (columns.start as usize * 4, width as usize * 4);
-        let covered = rows
-            .clone()
-            .map(|y| {
-                let row = y as usize * stride + start;
-                &image.pixels()[row..row + length]
-            })
-            .collect::<Vec<_>>()
-            .concat();
-        let size = IntSize::from_wh(width, height).ok_or_else(too_large)?;
-        let pixmap = Pixmap::from_vec(premultiplied(covered), size).ok_or_else(too_large)?;
-        Ok(Some(Self {
-            left: columns.start,
-            top: rows.start,
-            pixmap,
-        }))
-    }
-
-    /// `rect` moved so that the covered pixels' corner is the origin.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "an image side is far below 2^24, where f32 stops being exact"
-    )]
-    pub(crate) fn local(&self, rect: RectF) -> RectF {
-        RectF {
-            x: rect.x - self.left as f32,
-            y: rect.y - self.top as f32,
-            ..rect
-        }
-    }
-
-    /// The move from the image onto the covered pixels, for paths built where the export
-    /// builds them.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "an image side is far below 2^24, where f32 stops being exact"
-    )]
-    pub(crate) fn at(&self) -> Transform {
-        Transform::from_translate(-(self.left as f32), -(self.top as f32))
-    }
-
-    /// The covered pixels as drawn, back at their place on the image.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Output`] if the pixels do not make an image, which tiny-skia rules out.
-    pub(crate) fn into_patch(self) -> Result<Patch, Error> {
-        let pixels = RgbaImage::new(
-            self.pixmap.width(),
-            self.pixmap.height(),
-            straight(self.pixmap),
-        )
-        .map_err(Error::Output)?;
-        Ok(Patch {
-            left: self.left,
-            top: self.top,
-            pixels,
-        })
-    }
 }
 
 /// Draws `entry` on `pixmap` over its border, its text from `masks`, or without its

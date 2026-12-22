@@ -1,10 +1,10 @@
 use flickmark_core::{
     GlyphMask, PointF, RectF, RgbaImage, Shape, ShapeEntry, TextMasks, arrow_head, line_points,
 };
-use tiny_skia::{IntRect, Pixmap, Transform};
+use tiny_skia::{IntRect, IntSize, Pixmap, Transform};
 
 use crate::Error;
-use crate::flatten::straight;
+use crate::flatten::{covered_pixels, premultiplied, straight};
 
 /// Pixels an export draws at one place on the image: `pixels`, its top left corner at
 /// `left`, `top`, for the editor to show as the export will.
@@ -15,15 +15,120 @@ pub struct Patch {
     pub pixels: RgbaImage,
 }
 
-/// A transparent pixmap over the part of the image one shape can paint, so a patch costs
-/// what the shape covers rather than what the image does. Draw the shape on it moved by
-/// `at`, with `masks`.
-pub(crate) struct Alone {
+/// A pixmap over a part of the image whose top left corner is a whole pixel, so a shape can
+/// be drawn on it, moved by [`Region::at`], as the whole image would show it there.
+pub(crate) struct Region {
     pub(crate) pixmap: Pixmap,
-    pub(crate) at: Transform,
-    pub(crate) masks: Option<TextMasks>,
     left: u32,
     top: u32,
+}
+
+impl Region {
+    /// The pixels of `image` that `rect` touches, premultiplied; `None` if it touches none.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::TooLarge`] if the covered area exceeds the renderer's size limit.
+    pub(crate) fn covering(image: &RgbaImage, rect: RectF) -> Result<Option<Self>, Error> {
+        let Some((columns, rows)) = covered_pixels(rect, image.width(), image.height()) else {
+            return Ok(None);
+        };
+        let (width, height) = (columns.end - columns.start, rows.end - rows.start);
+        let too_large = || Error::TooLarge { width, height };
+        let stride = image.width() as usize * 4;
+        let (start, length) = (columns.start as usize * 4, width as usize * 4);
+        let covered = rows
+            .clone()
+            .map(|y| {
+                let row = y as usize * stride + start;
+                &image.pixels()[row..row + length]
+            })
+            .collect::<Vec<_>>()
+            .concat();
+        let size = IntSize::from_wh(width, height).ok_or_else(too_large)?;
+        let pixmap = Pixmap::from_vec(premultiplied(covered), size).ok_or_else(too_large)?;
+        Ok(Some(Self {
+            pixmap,
+            left: columns.start,
+            top: rows.start,
+        }))
+    }
+
+    /// `rect` moved so that the region's corner is the origin.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "an image side is far below 2^24, where f32 stops being exact"
+    )]
+    pub(crate) fn local(&self, rect: RectF) -> RectF {
+        RectF {
+            x: rect.x - self.left as f32,
+            y: rect.y - self.top as f32,
+            ..rect
+        }
+    }
+
+    /// The move from the image onto the region, for paths built where the export builds them.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "an image side is far below 2^24, where f32 stops being exact"
+    )]
+    pub(crate) fn at(&self) -> Transform {
+        Transform::from_translate(-(self.left as f32), -(self.top as f32))
+    }
+
+    /// Where the region's top left corner sits on the image, as column and row.
+    pub(crate) fn corner(&self) -> (usize, usize) {
+        (self.left as usize, self.top as usize)
+    }
+
+    /// A transparent pixmap the size of this one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::TooLarge`] if this one is past the renderer's size limit.
+    pub(crate) fn blank(&self) -> Result<Pixmap, Error> {
+        let (width, height) = (self.pixmap.width(), self.pixmap.height());
+        Pixmap::new(width, height).ok_or(Error::TooLarge { width, height })
+    }
+
+    /// The region's pixels as drawn, back at their place on the image.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Output`] if the pixels do not make an image, which tiny-skia rules out.
+    pub(crate) fn into_patch(self) -> Result<Patch, Error> {
+        let pixels = RgbaImage::new(
+            self.pixmap.width(),
+            self.pixmap.height(),
+            straight(self.pixmap),
+        )
+        .map_err(Error::Output)?;
+        Ok(Patch {
+            left: self.left,
+            top: self.top,
+            pixels,
+        })
+    }
+
+    /// What is drawn on `pixmap`, the size of this region, as a patch of the whole image.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Output`] if the cut pixels do not form an image.
+    pub(crate) fn patch(&self, pixmap: &Pixmap) -> Result<Option<Patch>, Error> {
+        Ok(drawn_patch(pixmap)?.map(|patch| Patch {
+            left: patch.left + self.left,
+            top: patch.top + self.top,
+            pixels: patch.pixels,
+        }))
+    }
+}
+
+/// A transparent region over the part of the image one shape can paint, so a patch costs
+/// what the shape covers rather than what the image does. Draw the shape on it with `masks`.
+pub(crate) struct Alone {
+    pub(crate) region: Region,
+    pub(crate) masks: Option<TextMasks>,
 }
 
 impl Alone {
@@ -58,11 +163,6 @@ impl Alone {
             width: across,
             height: down,
         })?;
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "image coordinates stay below 2^24, where f32 is exact"
-        )]
-        let at = Transform::from_translate(-(left as f32), -(top as f32));
         let shift = |edge: u32| i32::try_from(edge).expect("a pixmap's side fits an i32");
         let masks = masks.map(|masks| {
             let mut moved_masks = TextMasks::default();
@@ -86,39 +186,8 @@ impl Alone {
             moved_masks
         });
         Ok(Some(Self {
-            pixmap,
-            at,
+            region: Region { pixmap, left, top },
             masks,
-            left,
-            top,
-        }))
-    }
-
-    /// Where this pixmap's top left corner sits on the image, as column and row.
-    pub(crate) fn corner(&self) -> (usize, usize) {
-        (self.left as usize, self.top as usize)
-    }
-
-    /// A transparent pixmap the size of this one.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::TooLarge`] if this one is past the renderer's size limit.
-    pub(crate) fn blank(&self) -> Result<Pixmap, Error> {
-        let (width, height) = (self.pixmap.width(), self.pixmap.height());
-        Pixmap::new(width, height).ok_or(Error::TooLarge { width, height })
-    }
-
-    /// What is drawn on `pixmap`, the size of this one, as a patch of the whole image.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Output`] if the cut pixels do not form an image.
-    pub(crate) fn patch(&self, pixmap: &Pixmap) -> Result<Option<Patch>, Error> {
-        Ok(drawn_patch(pixmap)?.map(|patch| Patch {
-            left: patch.left + self.left,
-            top: patch.top + self.top,
-            pixels: patch.pixels,
         }))
     }
 }

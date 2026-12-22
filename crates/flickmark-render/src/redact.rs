@@ -3,7 +3,8 @@ use std::ops::Range;
 use flickmark_core::{RectF, RedactMode, RedactStrength, RgbaImage};
 use tiny_skia::Pixmap;
 
-use crate::flatten::{Covered, covered_pixels};
+use crate::flatten::covered_pixels;
+use crate::patch::Region;
 use crate::{Error, Patch};
 
 /// Replaces every pixel `rect` touches. Pixelate sets each cell, `strength`'s side, to its
@@ -63,7 +64,7 @@ pub fn redacted(
     mode: RedactMode,
     strength: RedactStrength,
 ) -> Result<Option<Patch>, Error> {
-    let Some(mut covered) = Covered::of(image, rect)? else {
+    let Some(mut covered) = Region::covering(image, rect)? else {
         return Ok(None);
     };
     let local = covered.local(rect);

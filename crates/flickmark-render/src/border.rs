@@ -31,8 +31,9 @@ pub fn shape_border(
     let Some(mut alone) = Alone::new(entry, width, height, 0.0, masks)? else {
         return Ok(None);
     };
-    draw_border(&mut alone.pixmap, entry, alone.masks.as_ref(), alone.at)?;
-    alone.patch(&alone.pixmap)
+    let at = alone.region.at();
+    draw_border(&mut alone.region.pixmap, entry, alone.masks.as_ref(), at)?;
+    alone.region.patch(&alone.region.pixmap)
 }
 
 /// Draws `entry`'s border, if it has one, where the shape is about to be drawn over it: a stroke is

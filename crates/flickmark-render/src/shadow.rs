@@ -25,10 +25,12 @@ pub fn shape_shadow(entry: &ShapeEntry, width: u32, height: u32) -> Result<Optio
     let Some(mut alone) = Alone::new(entry, width, height, falls, None)? else {
         return Ok(None);
     };
-    draw(&mut alone.pixmap, entry, None, alone.at)?;
-    let mut shadow = alone.blank()?;
-    cast_shadow(&mut shadow, &alone.pixmap, (0, 0));
-    alone.patch(&shadow)
+    let region = &mut alone.region;
+    let at = region.at();
+    draw(&mut region.pixmap, entry, None, at)?;
+    let mut shadow = region.blank()?;
+    cast_shadow(&mut shadow, &region.pixmap, (0, 0));
+    region.patch(&shadow)
 }
 
 const BLACK: Color = Color {

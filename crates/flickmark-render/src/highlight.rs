@@ -1,6 +1,7 @@
 use flickmark_core::{Color, HighlightStrength, RectF, RgbaImage};
 
-use crate::flatten::{Covered, highlight};
+use crate::flatten::highlight;
+use crate::patch::Region;
 use crate::{Error, Patch};
 
 /// The pixels a highlight of `rect` in `color` at `strength` leaves of `image`, exactly as an
@@ -15,7 +16,7 @@ pub fn highlighted(
     color: Color,
     strength: HighlightStrength,
 ) -> Result<Option<Patch>, Error> {
-    let Some(mut covered) = Covered::of(image, rect)? else {
+    let Some(mut covered) = Region::covering(image, rect)? else {
         return Ok(None);
     };
     let at = covered.at();
