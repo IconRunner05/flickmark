@@ -1,12 +1,25 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ptr::write_volatile;
-use std::sync::atomic::{Ordering, compiler_fence};
+use std::sync::atomic::{AtomicUsize, Ordering, compiler_fence};
+
+use windows::Win32::System::ErrorReporting::{
+    WerRegisterExcludedMemoryBlock, WerUnregisterExcludedMemoryBlock,
+};
+
+/// Blocks at least this big are left out of crash dumps while they are allocated: every buffer
+/// holding more than a small region, with the most a capture and an open editor hold at once far
+/// under the 512 blocks Windows keeps.
+pub const LEFT_OUT_OF_DUMPS: usize = 64 * 1024;
+
+/// Large blocks Windows Error Reporting would not leave out of dumps, since start.
+static KEPT_IN_DUMPS: AtomicUsize = AtomicUsize::new(0);
 
 /// Flickmark's global allocator: it overwrites every block freed through Rust's heap with zeros
 /// before handing it back to Windows, so a copy of a screenshot that Flickmark or a Rust library
-/// frees does not stay in that heap. Memory Windows, Direct2D or the graphics driver hold is out
-/// of its reach. A reallocation moves the block through a fresh allocation, so the old copy is
-/// wiped as it is freed.
+/// frees does not stay in that heap, and leaves every block of [`LEFT_OUT_OF_DUMPS`] or more out
+/// of crash dumps while it is allocated. Memory Windows, Direct2D or the graphics driver hold is
+/// out of its reach. A reallocation moves the block through a fresh allocation, so the old copy
+/// is wiped as it is freed.
 ///
 /// The inner allocator is a test seam; `flickmark.exe` uses [`WipingAllocator::SYSTEM`].
 pub struct WipingAllocator<A = System>(A);
@@ -16,17 +29,28 @@ impl WipingAllocator {
     pub const SYSTEM: Self = Self(System);
 }
 
+/// How many blocks of [`LEFT_OUT_OF_DUMPS`] or more Windows Error Reporting has refused to
+/// leave out of crash dumps since start; zero while every one is left out.
+#[must_use]
+pub fn large_blocks_kept_in_dumps() -> usize {
+    KEPT_IN_DUMPS.load(Ordering::Relaxed)
+}
+
 // SAFETY: every call is passed to the inner allocator unchanged, which upholds the trait's
 // contract; `dealloc` only writes the block it is given while that block is still allocated.
 unsafe impl<A: GlobalAlloc> GlobalAlloc for WipingAllocator<A> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: the caller's guarantees for `layout` are passed on as they are.
-        unsafe { self.0.alloc(layout) }
+        let block = unsafe { self.0.alloc(layout) };
+        leave_out_of_dumps(block, layout.size());
+        block
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         // SAFETY: as for `alloc`.
-        unsafe { self.0.alloc_zeroed(layout) }
+        let block = unsafe { self.0.alloc_zeroed(layout) };
+        leave_out_of_dumps(block, layout.size());
+        block
     }
 
     // One wipe for the whole exe: inlined at every drop, it added 2 MB to the release build.
@@ -36,12 +60,44 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for WipingAllocator<A> {
         // `layout.size()` bytes are ours to write until the inner allocator takes it back.
         unsafe {
             wipe(block, layout.size());
+            put_back_in_dumps(block, layout.size());
             self.0.dealloc(block, layout);
         }
     }
 
     // `realloc` is the trait's own: allocate, copy, then `dealloc` the old block, which wipes
     // it. The system heap's in-place resize would leave a moved block's old bytes unwiped.
+}
+
+/// Registers a block of [`LEFT_OUT_OF_DUMPS`] or more with Windows Error Reporting as left out
+/// of its dumps, counting it in [`large_blocks_kept_in_dumps`] when Windows refuses. A null
+/// block, from a failed allocation, is not registered.
+fn leave_out_of_dumps(block: *mut u8, size: usize) {
+    if block.is_null() || size < LEFT_OUT_OF_DUMPS {
+        return;
+    }
+    let left_out = u32::try_from(size).is_ok_and(|size| {
+        // SAFETY: the block is allocated for `size` bytes; Windows only records the range.
+        unsafe { WerRegisterExcludedMemoryBlock(block.cast_const().cast(), size) }.is_ok()
+    });
+    if !left_out {
+        KEPT_IN_DUMPS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Takes a large block's registration back before the block is freed, so the range does not
+/// stay left out once something else is allocated there.
+fn put_back_in_dumps(block: *mut u8, size: usize) {
+    if size < LEFT_OUT_OF_DUMPS {
+        return;
+    }
+    // SAFETY: Windows only looks the address up among its registrations.
+    let taken_back = unsafe { WerUnregisterExcludedMemoryBlock(block.cast_const().cast()) };
+    // Nothing can act on a registration that will not go; only a refused one is expected.
+    debug_assert!(
+        taken_back.is_ok() || large_blocks_kept_in_dumps() > 0,
+        "a block left out of dumps is put back before it is freed"
+    );
 }
 
 /// Overwrites the `size` bytes at `block` with zeros, in word-sized writes the compiler may
@@ -113,6 +169,47 @@ mod tests {
             inspector.freed.load(Ordering::Relaxed),
             inspector.dirty.load(Ordering::Relaxed),
         )
+    }
+
+    /// Whether Windows Error Reporting holds `block` as left out of dumps: taking it off the
+    /// list succeeds only then, and it is put back so the allocator's own free finds it.
+    fn left_out_of_dumps(block: *mut u8) -> bool {
+        // SAFETY: Windows only looks the address up in its list.
+        let listed = unsafe { WerUnregisterExcludedMemoryBlock(block.cast_const().cast()) }.is_ok();
+        if listed {
+            let size = u32::try_from(LEFT_OUT_OF_DUMPS).expect("the threshold fits in u32");
+            // SAFETY: as in leave_out_of_dumps; the block is still allocated.
+            unsafe { WerRegisterExcludedMemoryBlock(block.cast_const().cast(), size) }
+                .expect("Windows takes the block back");
+        }
+        listed
+    }
+
+    #[test]
+    fn a_block_of_the_threshold_is_left_out_of_dumps_until_it_is_freed_and_a_smaller_one_never() {
+        let allocator = WipingAllocator::SYSTEM;
+        let large = Layout::from_size_align(LEFT_OUT_OF_DUMPS, 8).expect("a valid layout");
+        let small = Layout::from_size_align(LEFT_OUT_OF_DUMPS - 1, 8).expect("a valid layout");
+        // SAFETY: each block is allocated and freed once with its own layout, and only its
+        // address is passed to Windows in between.
+        unsafe {
+            let (large_block, small_block) = (allocator.alloc(large), allocator.alloc(small));
+            assert!(
+                !large_block.is_null() && !small_block.is_null(),
+                "the heap gives both"
+            );
+            assert!(
+                left_out_of_dumps(large_block),
+                "the large block is left out"
+            );
+            assert!(!left_out_of_dumps(small_block), "the small block stays in");
+            allocator.dealloc(large_block, large);
+            allocator.dealloc(small_block, small);
+            assert!(
+                !left_out_of_dumps(large_block),
+                "a freed block is back in dumps"
+            );
+        }
     }
 
     #[test]

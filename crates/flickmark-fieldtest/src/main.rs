@@ -184,6 +184,7 @@ fn judge(inputs: &[String]) -> i32 {
                 let log = log_text(path);
                 verdicts.push(budgets::overlay_visible(&log, machine));
                 verdicts.push(budgets::after_use(&log));
+                verdicts.push(budgets::dumps(&log));
             }
             "--copy" => verdicts.push(budgets::copy(&log_text(path), machine)),
             "--bench" => verdicts.extend(budgets::editor(&log_text(path))),

@@ -1,6 +1,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use flickmark_win::allocator::large_blocks_kept_in_dumps;
 use flickmark_win::log::memory;
 use flickmark_win::log::{Usage, usage};
 
@@ -148,6 +149,9 @@ impl Session {
                             held.largest_heap_block(),
                             held.largest_allocation()
                         )
+                    });
+                    session.perf(|_| {
+                        format!("dumps large_blocks_kept={}", large_blocks_kept_in_dumps())
                     });
                     if let Some(held) = held {
                         session.perf(|_| {

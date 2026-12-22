@@ -194,6 +194,19 @@ pub(crate) fn after_use(log: &str) -> Verdict {
     verdict
 }
 
+/// Crash dumps from the log of an overlay run: no block large enough to hold a screenshot was
+/// refused its place outside the dumps by 10 s after the last capture.
+pub(crate) fn dumps(log: &str) -> Verdict {
+    under(
+        log,
+        "dumps",
+        "large_blocks_kept",
+        1,
+        "large blocks Windows would not leave out of crash dumps",
+        "blocks",
+    )
+}
+
 /// The copy budget from the `a_4k_region_copy` test's `--nocapture` output: the median of five copies of a 4K region.
 pub(crate) fn copy(test_output: &str, machine: Machine) -> Verdict {
     let Some(&median) = perf_values(test_output, "copy", "median_us").last() else {
@@ -412,6 +425,13 @@ mod tests {
             "19 of 20 hotkeys logged an overlay_visible_ms line"
         );
         assert!(!overlay_visible("", Machine::Reference).met);
+    }
+
+    #[test]
+    fn crash_dumps_fail_once_windows_kept_one_large_block_in_them() {
+        assert!(dumps("10020 perf dumps large_blocks_kept=0\n").met);
+        assert!(!dumps("10020 perf dumps large_blocks_kept=1\n").met);
+        assert!(!dumps("10020 perf memory private_working_set_bytes=1\n").met);
     }
 
     #[test]

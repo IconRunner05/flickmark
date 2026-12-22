@@ -84,7 +84,14 @@ control what they do.
   Automation clients can read and operate them.
 - **Crashes**: a crash ends the process and goes to Windows Error Reporting like any
   program's. Flickmark neither turns it off nor configures it, so the PC's WER policy decides
-  whether a report, or a memory dump that can hold screen pixels, is kept or sent.
+  whether a report, or a memory dump, is kept or sent. Flickmark registers every block of
+  64 KiB or more, which is where a screenshot's pixels sit, as left out of WER's error reports
+  while it is allocated. That covers the heap dump Microsoft's server may ask for after a crash;
+  the report Windows sends by default carries no memory at all. It does not cover a dump an
+  administrator collects with LocalDumps, which keeps those blocks (tested on Windows 11), or a
+  debugger attached to the process; both need administrator rights or the user's own account.
+  A report dump can still hold the screen in smaller pieces, in memory Flickmark does not hold,
+  or if Windows refused a registration (it keeps at most 512).
 - **Freed memory**: when Flickmark frees memory it allocated itself, a screenshot's pixels
   included, it overwrites it with zeros first, including the old copy left behind when a buffer
   grows. Windows clears memory before another program can use it. Copies in the graphics driver
@@ -105,7 +112,7 @@ control what they do.
 | ASLR, DEP and Control Flow Guard are on for the release exe. Rust's prebuilt standard library is not instrumented for Control Flow Guard. | Gate (exe headers) |
 | Flickmark's code is Rust. `unsafe` code is allowed only in `flickmark-win`, which holds its Windows API calls; every other crate forbids it, and every `unsafe` block must carry a `// SAFETY:` comment. GPUI and the `windows` crate have their own `unsafe` code. | Gate (`unsafe` scan; clippy's `undocumented_unsafe_blocks` denied) |
 | Redaction (blur, pixelate) replaces the covered pixels in every copy and save with averages over cells of 8 to 512 pixels, 16 by default; the original pixels are not kept underneath. Large pixelated text in a known font can sometimes be partly guessed back. | Test (`redact.rs`; `a_saved_capture_holds_the_redacted_pixels_not_the_capture` in `delivery.rs`) |
-| Every heap block Flickmark frees is overwritten with zeros before Windows gets it back, including the old copy a growing buffer leaves behind. | Test (`allocator.rs`); CI frees and moves blocks in the release-built field test and reads them back |
+| Every heap block Flickmark frees is overwritten with zeros before Windows gets it back, including the old copy a growing buffer leaves behind, and every block of 64 KiB or more is registered as left out of Windows Error Reporting's reports while it is allocated (not LocalDumps or a debugger). | Test (`allocator.rs`: a large block is on Windows' list while allocated and off it once freed); CI frees and moves blocks in the release-built field test and reads them back; the probe fails if Windows refused to leave a large block out. What a report dump holds is not tested: no crash writes one on demand |
 
 ## Known gaps
 
