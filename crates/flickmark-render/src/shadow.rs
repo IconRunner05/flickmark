@@ -25,7 +25,7 @@ pub fn shape_shadow(entry: &ShapeEntry, width: u32, height: u32) -> Result<Optio
     let Some(mut alone) = Alone::new(entry, width, height, falls, None)? else {
         return Ok(None);
     };
-    draw(&mut alone.pixmap, &alone.entry, None)?;
+    draw(&mut alone.pixmap, entry, None, alone.at)?;
     let mut shadow = alone.blank()?;
     cast_shadow(&mut shadow, &alone.pixmap);
     alone.patch(&shadow)
@@ -221,7 +221,7 @@ mod tests {
             masks.insert(entry.id, vec![glyph]);
 
             let mut layer = Pixmap::new(width, height).unwrap();
-            draw_border(&mut layer, entry, Some(&masks)).unwrap();
+            draw_border(&mut layer, entry, Some(&masks), Transform::identity()).unwrap();
             assert_eq!(
                 shape_border(entry, width, height, Some(&masks)).unwrap(),
                 drawn_patch(&layer)
@@ -231,7 +231,7 @@ mod tests {
             );
 
             let mut layer = Pixmap::new(width, height).unwrap();
-            draw(&mut layer, entry, None).unwrap();
+            draw(&mut layer, entry, None, Transform::identity()).unwrap();
             let mut shadow = Pixmap::new(width, height).unwrap();
             cast_shadow(&mut shadow, &layer);
             assert_eq!(
@@ -240,6 +240,58 @@ mod tests {
                     .unwrap()
                     .filter(|_| entry.style.shadow()),
                 "{tool:?} shadow"
+            );
+        }
+    }
+
+    #[test]
+    fn an_off_grid_ellipse_previews_its_shadow_and_border_as_the_whole_image_draws_them() {
+        use std::sync::Arc;
+
+        use flickmark_core::{BorderWidth, Command, Document, Fill, History, Look, Property, Tool};
+
+        use crate::border::{draw_border, shape_border};
+
+        let (width, height) = (120, 90);
+        for fill in [Fill::Solid, Fill::Hollow] {
+            let ellipse = Shape::Ellipse {
+                rect: RectF {
+                    x: 37.25,
+                    y: 18.75,
+                    width: 32.0,
+                    height: 22.0,
+                },
+                fill,
+            };
+            let (shape, style) = Look::default_for(Tool::drawing(&ellipse))
+                .with(Property::Shadow(true))
+                .and_then(|look| look.with(Property::Border(true)))
+                .and_then(|look| look.with(Property::BorderWidth(BorderWidth::Thick)))
+                .unwrap()
+                .dress(ellipse);
+            let white = vec![255; (width * height * 4) as usize];
+            let mut history = History::new(Document::new(Arc::new(
+                RgbaImage::new(width, height, white).unwrap(),
+            )));
+            history.apply(Command::Add { shape, style }).unwrap();
+            let entry = &history.document().shapes()[0];
+
+            let mut layer = Pixmap::new(width, height).unwrap();
+            draw_border(&mut layer, entry, None, Transform::identity()).unwrap();
+            assert_eq!(
+                shape_border(entry, width, height, None).unwrap(),
+                drawn_patch(&layer).unwrap(),
+                "{fill:?} border"
+            );
+
+            let mut layer = Pixmap::new(width, height).unwrap();
+            draw(&mut layer, entry, None, Transform::identity()).unwrap();
+            let mut shadow = Pixmap::new(width, height).unwrap();
+            cast_shadow(&mut shadow, &layer);
+            assert_eq!(
+                shape_shadow(entry, width, height).unwrap(),
+                drawn_patch(&shadow).unwrap(),
+                "{fill:?} shadow"
             );
         }
     }

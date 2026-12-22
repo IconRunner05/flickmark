@@ -1,4 +1,5 @@
 use flickmark_core::{Color, HighlightStrength, RectF, RgbaImage};
+use tiny_skia::Transform;
 
 use crate::flatten::{Covered, highlight};
 use crate::{Error, Patch};
@@ -19,7 +20,13 @@ pub fn highlighted(
         return Ok(None);
     };
     let local = covered.local(rect);
-    highlight(&mut covered.pixmap, local, color, strength);
+    highlight(
+        &mut covered.pixmap,
+        local,
+        color,
+        strength,
+        Transform::identity(),
+    );
     covered.into_patch().map(Some)
 }
 

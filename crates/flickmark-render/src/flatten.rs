@@ -73,15 +73,16 @@ pub fn flatten(document: &Document, masks: &TextMasks) -> Result<Flattened, Erro
             &mut pixmap,
             skia_rect(area).map(PathBuilder::from_rect),
             &dim,
+            Transform::identity(),
         );
     }
     for entry in document.shapes() {
         if entry.style.shadow() {
             let mut layer = Pixmap::new(pixmap.width(), pixmap.height()).ok_or_else(too_large)?;
-            draw(&mut layer, entry, Some(masks))?;
+            draw(&mut layer, entry, Some(masks), Transform::identity())?;
             cast_shadow(&mut pixmap, &layer);
         }
-        draw(&mut pixmap, entry, Some(masks))?;
+        draw(&mut pixmap, entry, Some(masks), Transform::identity())?;
     }
     if let Some(crop) = document.crop() {
         pixmap = covered_pixels(crop, pixmap.width(), pixmap.height())
@@ -250,22 +251,18 @@ impl Covered {
 }
 
 /// Draws `entry` on `pixmap` over its border, its text from `masks`, or without its
-/// text when there are none.
+/// text when there are none, its paths moved by `at`, which only translates by whole
+/// pixels. `masks` are already where `at` puts the shape.
 pub(crate) fn draw(
     pixmap: &mut Pixmap,
     entry: &ShapeEntry,
     masks: Option<&TextMasks>,
+    at: Transform,
 ) -> Result<(), Error> {
-    draw_border(pixmap, entry, masks)?;
+    draw_border(pixmap, entry, masks, at)?;
     if let Some((area, color)) = filled(entry) {
         let filling = paint(entry.style.filled(color), BlendMode::SourceOver);
-        pixmap.fill_path(
-            &area,
-            &filling,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
+        pixmap.fill_path(&area, &filling, FillRule::Winding, at, None);
     }
     let paint = paint(entry.style.color, BlendMode::SourceOver);
     let stroke = Stroke {
@@ -274,10 +271,9 @@ pub(crate) fn draw(
         line_join: LineJoin::Round,
         ..Stroke::default()
     };
-    let identity = Transform::identity();
     let mut stroke_path = |path: Option<Path>| {
         if let Some(path) = path {
-            pixmap.stroke_path(&path, &paint, &stroke, identity, None);
+            pixmap.stroke_path(&path, &paint, &stroke, at, None);
         }
     };
     match &entry.shape {
@@ -307,13 +303,20 @@ pub(crate) fn draw(
             fill: Fill::Hollow,
         } => stroke_path(skia_rect(*rect).and_then(PathBuilder::from_oval)),
         Shape::Highlight { rect, strength } => {
-            highlight(pixmap, *rect, entry.style.color, *strength);
+            highlight(pixmap, *rect, entry.style.color, *strength, at);
         }
         Shape::Redact {
             rect,
             mode,
             strength,
-        } => redact(pixmap, *rect, *mode, *strength),
+        } => {
+            let moved = RectF {
+                x: rect.x + at.tx,
+                y: rect.y + at.ty,
+                ..*rect
+            };
+            redact(pixmap, moved, *mode, *strength);
+        }
         // Flatten dims around every spotlight before it draws any shape, and a solid shape is
         // all fill, painted above.
         Shape::Spotlight(_)
@@ -490,12 +493,13 @@ pub(crate) fn source_over(
 }
 
 /// The highlighter darkens what is under it, like a marker on paper, at `strength`'s
-/// opacity.
+/// opacity, `rect` moved by `at`.
 pub(crate) fn highlight(
     pixmap: &mut Pixmap,
     rect: RectF,
     color: Color,
     strength: HighlightStrength,
+    at: Transform,
 ) {
     let color = Color {
         a: strength.alpha(),
@@ -505,12 +509,13 @@ pub(crate) fn highlight(
         pixmap,
         skia_rect(rect).map(PathBuilder::from_rect),
         &paint(color, BlendMode::Multiply),
+        at,
     );
 }
 
-fn fill(pixmap: &mut Pixmap, path: Option<Path>, paint: &Paint) {
+fn fill(pixmap: &mut Pixmap, path: Option<Path>, paint: &Paint, at: Transform) {
     if let Some(path) = path {
-        pixmap.fill_path(&path, paint, FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(&path, paint, FillRule::Winding, at, None);
     }
 }
 

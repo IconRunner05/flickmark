@@ -31,7 +31,7 @@ pub fn shape_border(
     let Some(mut alone) = Alone::new(entry, width, height, 0.0, masks)? else {
         return Ok(None);
     };
-    draw_border(&mut alone.pixmap, &alone.entry, alone.masks.as_ref())?;
+    draw_border(&mut alone.pixmap, entry, alone.masks.as_ref(), alone.at)?;
     alone.patch(&alone.pixmap)
 }
 
@@ -40,7 +40,8 @@ pub fn shape_border(
 /// edge that the fill then covers on the inside, other text is its glyphs grown by the border's
 /// width, and a highlight's or spotlight's is a band just outside its rectangle, so it never covers
 /// what the rectangle marks. Under a fill that lets the image through, the outline stops at the
-/// fill's edge, so the fill never shows it. Pen strokes and redactions draw none.
+/// fill's edge, so the fill never shows it. Pen strokes and redactions draw none. Its paths
+/// are moved by `at`, which only translates by whole pixels; `masks` are already moved.
 ///
 /// # Errors
 ///
@@ -49,6 +50,7 @@ pub(crate) fn draw_border(
     pixmap: &mut Pixmap,
     entry: &ShapeEntry,
     masks: Option<&TextMasks>,
+    at: Transform,
 ) -> Result<(), Error> {
     let Some(border) = entry.style.border() else {
         return Ok(());
@@ -59,7 +61,7 @@ pub(crate) fn draw_border(
         .filter(|_| entry.style.opacity() != Opacity::FULL)
         .and_then(|(area, _)| {
             let mut mask = Mask::new(pixmap.width(), pixmap.height())?;
-            mask.fill_path(&area, FillRule::Winding, true, Transform::identity());
+            mask.fill_path(&area, FillRule::Winding, true, at);
             mask.invert();
             Some(mask)
         });
@@ -71,13 +73,7 @@ pub(crate) fn draw_border(
             ..Stroke::default()
         };
         if let Some(path) = path {
-            pixmap.stroke_path(
-                &path,
-                &paint,
-                &stroke,
-                Transform::identity(),
-                outside_fill.as_ref(),
-            );
+            pixmap.stroke_path(&path, &paint, &stroke, at, outside_fill.as_ref());
         }
     };
     let casing = entry.style.stroke_width + 2.0 * reach;

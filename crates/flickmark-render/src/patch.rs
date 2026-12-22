@@ -1,8 +1,7 @@
 use flickmark_core::{
     GlyphMask, PointF, RectF, RgbaImage, Shape, ShapeEntry, TextMasks, arrow_head, line_points,
-    moved,
 };
-use tiny_skia::{IntRect, Pixmap};
+use tiny_skia::{IntRect, Pixmap, Transform};
 
 use crate::Error;
 use crate::flatten::straight;
@@ -16,21 +15,22 @@ pub struct Patch {
     pub pixels: RgbaImage,
 }
 
-/// One shape moved onto a transparent pixmap over the part of the image it can paint, so a
-/// patch costs what the shape covers rather than what the image does.
+/// A transparent pixmap over the part of the image one shape can paint, so a patch costs
+/// what the shape covers rather than what the image does. Draw the shape on it moved by
+/// `at`, with `masks`.
 pub(crate) struct Alone {
     pub(crate) pixmap: Pixmap,
-    pub(crate) entry: ShapeEntry,
+    pub(crate) at: Transform,
     pub(crate) masks: Option<TextMasks>,
     left: u32,
     top: u32,
 }
 
 impl Alone {
-    /// `entry` and its text `masks` moved onto a pixmap over the part of a `width` by `height`
-    /// image within its stroke, border and `beyond` more pixels of its shape; `None` when that
-    /// part misses the image. The move is by whole pixels, so what is drawn is what the whole
-    /// image would show there.
+    /// A pixmap over the part of a `width` by `height` image within `entry`'s stroke, border
+    /// and `beyond` more pixels of its shape, with its text `masks` moved onto it; `None` when
+    /// that part misses the image. The move is by whole pixels and applied to the shape's
+    /// paths after they are built, so what is drawn is what the whole image would show there.
     ///
     /// # Errors
     ///
@@ -62,11 +62,8 @@ impl Alone {
             clippy::cast_precision_loss,
             reason = "image coordinates stay below 2^24, where f32 is exact"
         )]
-        let offset = PointF {
-            x: -(left as f32),
-            y: -(top as f32),
-        };
-        let shift = |at: u32| i32::try_from(at).expect("a pixmap's side fits an i32");
+        let at = Transform::from_translate(-(left as f32), -(top as f32));
+        let shift = |edge: u32| i32::try_from(edge).expect("a pixmap's side fits an i32");
         let masks = masks.map(|masks| {
             let mut moved_masks = TextMasks::default();
             if let Some(layers) = masks.layers(entry.id) {
@@ -90,11 +87,7 @@ impl Alone {
         });
         Ok(Some(Self {
             pixmap,
-            entry: ShapeEntry {
-                id: entry.id,
-                shape: moved(&entry.shape, offset),
-                style: entry.style,
-            },
+            at,
             masks,
             left,
             top,
