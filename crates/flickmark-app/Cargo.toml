@@ -94,6 +94,10 @@ name = "editor_glow"
 harness = false
 
 [[test]]
+name = "editor_see_through"
+harness = false
+
+[[test]]
 name = "editor_drop_shadow"
 harness = false
 

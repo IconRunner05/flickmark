@@ -123,6 +123,18 @@ fn image_span(greens: &[u8], level: u8) -> Result<(usize, usize), String> {
 ///
 /// The reason, when the screen is not read.
 pub fn greens(left: i32, top: i32, right: i32, bottom: i32) -> Result<Vec<u8>, String> {
+    Ok(colours(left, top, right, bottom)?
+        .into_iter()
+        .map(|[_, green, _]| green)
+        .collect())
+}
+
+/// The red, green and blue of each screen pixel in a rectangle, row by row.
+///
+/// # Errors
+///
+/// The reason, when the screen is not read.
+pub fn colours(left: i32, top: i32, right: i32, bottom: i32) -> Result<Vec<[u8; 3]>, String> {
     let monitors = capture_all(Method::GdiBitBlt).map_err(|error| error.to_string())?;
     let line = region(
         &monitors,
@@ -139,7 +151,7 @@ pub fn greens(left: i32, top: i32, right: i32, bottom: i32) -> Result<Vec<u8>, S
         .as_chunks::<4>()
         .0
         .iter()
-        .map(|pixel| pixel[1])
+        .map(|&[red, green, blue, _]| [red, green, blue])
         .collect())
 }
 

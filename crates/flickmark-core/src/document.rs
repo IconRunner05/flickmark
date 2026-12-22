@@ -688,6 +688,16 @@ impl RgbaImage {
         &self.pixels
     }
 
+    /// Whether every pixel is opaque, so nothing behind the image shows through it.
+    #[must_use]
+    pub fn is_opaque(&self) -> bool {
+        self.pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&[.., alpha]| alpha == u8::MAX)
+    }
+
     /// The colour of the pixel under `at`, opaque, or `None` where `at` is off the image
     /// (the picker's "From image").
     #[must_use]

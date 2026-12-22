@@ -55,7 +55,7 @@ impl Flattened {
 /// The other variants mean the document broke one of core's guarantees.
 pub fn flatten(document: &Document, masks: &TextMasks) -> Result<Flattened, Error> {
     let base = document.base();
-    if document.shapes().is_empty() && document.crop().is_none() && opaque(base) {
+    if document.shapes().is_empty() && document.crop().is_none() && base.is_opaque() {
         return Ok(Flattened(Arc::clone(base)));
     }
     let too_large = || Error::TooLarge {
@@ -103,16 +103,6 @@ pub fn flatten(document: &Document, masks: &TextMasks) -> Result<Flattened, Erro
     RgbaImage::new(pixmap.width(), pixmap.height(), straight(pixmap))
         .map(|image| Flattened(Arc::new(image)))
         .map_err(Error::Output)
-}
-
-/// Whether every pixel of `image` is opaque, so premultiplying it changes nothing.
-fn opaque(image: &RgbaImage) -> bool {
-    image
-        .pixels()
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .all(|&[.., alpha]| alpha == u8::MAX)
 }
 
 /// Straight RGBA bytes made premultiplied, as tiny-skia draws on, in place.

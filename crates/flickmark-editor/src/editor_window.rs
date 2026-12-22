@@ -24,7 +24,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window, div, px, size,
 };
 
-use self::card::{drop_shadow, glow, image_card};
+use self::card::{Capture, drop_shadow, glow, image_card};
 use self::shadow::Shadow;
 use crate::canvas::{OnPointer, Overlay, PaintOver, Previews, document_canvas, render_image};
 use crate::caption::{CaptionRow, min_width};
@@ -144,6 +144,8 @@ struct EditorView {
     /// The part of the image the window was last sized round, none until its first frame sizes
     /// it at the scale of the monitor it ended on.
     sized_for: Option<RectF>,
+    /// Whether the image card shows through the capture anywhere.
+    capture: Capture,
     /// The capture's average colour glowing round the image card.
     glow: Shadow,
     /// The dark shadow the image card casts, over the glow.
@@ -207,6 +209,7 @@ impl EditorView {
         let document = document.with_dim(looks.look(Tool::Spotlight).dim());
         let frost = Frost::new(Arc::clone(document.base()), Rc::clone(&log), window, cx);
         Self {
+            capture: Capture::of(document.base()),
             glow: Shadow::new(glow(document.base().average_color()), Rc::clone(&log)),
             drop_shadow: Shadow::new(drop_shadow(), Rc::clone(&log)),
             base: render_image(document.base()),
@@ -723,6 +726,7 @@ impl Render for EditorView {
                 zoom,
                 shadows,
                 backing,
+                self.capture,
                 theme,
             ))
             .children(

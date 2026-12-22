@@ -180,15 +180,34 @@ pub(super) fn drop_shadow() -> Look {
     }
 }
 
+/// Whether a capture lets what is under it show anywhere.
+#[derive(Clone, Copy)]
+pub(super) enum Capture {
+    Opaque,
+    SeeThrough,
+}
+
+impl Capture {
+    pub(super) fn of(image: &RgbaImage) -> Self {
+        if image.is_opaque() {
+            Self::Opaque
+        } else {
+            Self::SeeThrough
+        }
+    }
+}
+
 /// The image on a card with rounded corners, the window showing round it on the left, right and
 /// below, with `zoom` over it and `shadows`, painted in order, under it. The card backs only
 /// `backing`, the part of the canvas the image covers, so the window's glass or solid surface
-/// shows round a zoomed-out image.
+/// shows round a zoomed-out image. Under an opaque `capture` no card is painted, since none of
+/// it would show.
 pub(super) fn image_card(
     canvas: impl IntoElement,
     zoom: Vec<AnyElement>,
     shadows: Vec<Rc<Pieces>>,
     backing: Bounds<Pixels>,
+    capture: Capture,
     theme: Theme,
 ) -> impl IntoElement {
     div()
@@ -212,16 +231,19 @@ pub(super) fn image_card(
             .w(backing.size.width)
             .h(backing.size.height),
         )
-        .child(
-            div()
-                .absolute()
-                .left(CARD_INSET + backing.origin.x)
-                .top(backing.origin.y)
-                .w(backing.size.width)
-                .h(backing.size.height)
-                .rounded(CARD_ROUNDING)
-                .bg(theme.card),
-        )
+        .children(match capture {
+            Capture::Opaque => None,
+            Capture::SeeThrough => Some(
+                div()
+                    .absolute()
+                    .left(CARD_INSET + backing.origin.x)
+                    .top(backing.origin.y)
+                    .w(backing.size.width)
+                    .h(backing.size.height)
+                    .rounded(CARD_ROUNDING)
+                    .bg(theme.card),
+            ),
+        })
         .child(
             div()
                 .id("screenshot")
