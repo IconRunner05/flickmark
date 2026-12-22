@@ -98,6 +98,16 @@ pub(crate) fn nudged(selected: RECT, dx: i32, dy: i32) -> RECT {
     }
 }
 
+/// `rect` with each edge moved `by` outwards.
+pub(crate) fn grown(rect: RECT, by: i32) -> RECT {
+    RECT {
+        left: rect.left - by,
+        top: rect.top - by,
+        right: rect.right + by,
+        bottom: rect.bottom + by,
+    }
+}
+
 /// The rectangle between two corners, or None when it has no area.
 pub(crate) fn span(anchor: POINT, current: POINT) -> Option<RECT> {
     let selected = RECT {

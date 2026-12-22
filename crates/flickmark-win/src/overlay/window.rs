@@ -199,16 +199,18 @@ impl Surface {
             clicking,
             ..gesture
         }));
+        let kept = self.shared.selected.get();
         if clicking {
-            return self.shared.changed();
+            return self.shared.reselect(kept, Some(gesture.pointer));
         }
         let selected = dragged(gesture.grip, gesture.original, gesture.start, now);
-        // A draw with no area clears the selection; a resize keeps its last shape.
-        match (selected, gesture.grip) {
-            (Some(_), _) | (None, Grip::Draw) => self.shared.select(selected),
-            // The loupe follows the pointer even when the selection cannot.
-            (None, Grip::Move | Grip::Resize(_)) => self.shared.changed(),
-        }
+        // A draw with no area clears the selection; a resize keeps its last shape. The loupe
+        // follows the pointer even when the selection cannot.
+        let shown = match (selected, gesture.grip) {
+            (Some(_), _) | (None, Grip::Draw) => selected,
+            (None, Grip::Move | Grip::Resize(_)) => kept,
+        };
+        self.shared.reselect(shown, Some(gesture.pointer));
     }
 
     /// The end of a press at `at`: a press that never left Windows' drag distance picks the

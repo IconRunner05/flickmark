@@ -17,7 +17,7 @@ use crate::Error;
 use crate::capture::{MonitorImage, dpi_scale, screen_point, screen_rect};
 use crate::fade;
 use crate::palette::Palette;
-use crate::selection::{Grip, nudged};
+use crate::selection::{Grip, grown, nudged};
 use crate::toolbar::automation::{self, Change, Mirror};
 use crate::toolbar::{self, Layout, options};
 
@@ -102,6 +102,10 @@ struct Gesture {
     clicking: bool,
 }
 
+/// How far past a selection its border and handles draw, in physical pixels, rounded up from
+/// half a handle and the border.
+const PAST_SELECTION: i32 = 8;
+
 /// What every monitor's window shares: one selection on the virtual desktop.
 struct Shared {
     listener: RefCell<Box<dyn FnMut(OverlayEvent)>>,
@@ -139,12 +143,38 @@ impl Shared {
     }
 
     fn select(&self, selected: Option<RECT>) {
-        self.selected.set(selected);
-        self.changed();
+        self.reselect(selected, None);
+    }
+
+    /// Sets the selection and repaints only what it shows on: the monitors the old or the new
+    /// selection, or the pointer now or at `pointer_before` while it drags, reach, and the
+    /// toolbar's. Every other monitor draws the same dimmed capture before and after.
+    fn reselect(&self, selected: Option<RECT>, pointer_before: Option<POINT>) {
+        let before = self.selected.replace(selected);
+        let pointer = self.gesture.get().map(|gesture| gesture.pointer);
+        let at = |point: POINT| RECT {
+            left: point.x,
+            top: point.y,
+            right: point.x + 1,
+            bottom: point.y + 1,
+        };
+        let reached: Vec<RECT> = [before, selected]
+            .into_iter()
+            .flatten()
+            .chain([pointer_before, pointer].into_iter().flatten().map(at))
+            .collect();
+        self.repaint(Some(&reached));
     }
 
     /// Repaints every window and tells UI Automation what the toolbar now shows.
     fn changed(&self) {
+        self.repaint(None);
+    }
+
+    /// Tells UI Automation what the toolbar now shows and repaints the toolbar's window and
+    /// each window whose monitor comes within a selection handle of one of `reached`, or every
+    /// window when it is None.
+    fn repaint(&self, reached: Option<&[RECT]>) {
         self.mirror
             .show(self.toolbar().map(|placed| (placed, self.focus.get())));
         self.mirror.show_pick(match self.mode.get() {
@@ -153,9 +183,21 @@ impl Shared {
             } => Some((self.spoken(pick), self.frame(pick))),
             Mode::Window { hovered: None } | Mode::Region { .. } => None,
         });
-        for &window in self.windows.borrow().iter() {
-            // SAFETY: invalidating this thread's own window; a failure only skips one repaint.
-            let _ = unsafe { InvalidateRect(Some(window), None, false) };
+        let toolbar = self.toolbar_window.get();
+        for (&window, capture) in self.windows.borrow().iter().zip(self.captures.iter()) {
+            let shown = Some(window) == toolbar
+                || reached.is_none_or(|reached| {
+                    reached.iter().any(|&area| {
+                        screen_rect(grown(area, PAST_SELECTION))
+                            .overlap(screen_rect(capture.bounds))
+                            .is_some()
+                    })
+                });
+            if shown {
+                // SAFETY: invalidating this thread's own window; a failure only skips one
+                // repaint.
+                let _ = unsafe { InvalidateRect(Some(window), None, false) };
+            }
         }
     }
 

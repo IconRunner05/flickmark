@@ -244,6 +244,54 @@ fn a_capture_started_during_a_fade_copies_none_of_the_fading_overlay() {
 }
 
 #[test]
+fn a_selection_change_repaints_only_the_monitors_it_reaches() {
+    let _screen = screen();
+    let far = {
+        let mut far = monitor();
+        // Off every screen, so no pointer move reaches it.
+        far.bounds.left += 100_000;
+        far.bounds.right += 100_000;
+        far
+    };
+    let overlay = Overlay::show(
+        &Rc::new(vec![monitor(), far]),
+        Opening::default(),
+        Vec::new,
+        |_| {},
+    )
+    .expect("the overlay opens");
+    // The toolbar opens on the monitor under the real pointer; keep it on the first.
+    overlay.shared.toolbar_window.set(Some(overlay.windows[0]));
+    let waiting = || -> Vec<bool> {
+        let waiting = overlay
+            .windows
+            .iter()
+            // SAFETY: a read of this thread's own window's update region.
+            .map(|&window| unsafe { GetUpdateRect(window, None, false) }.as_bool())
+            .collect();
+        pump(Duration::from_millis(50));
+        waiting
+    };
+    let rect = |left, right| RECT {
+        left,
+        top: 10,
+        right,
+        bottom: 20,
+    };
+    overlay.shared.select(Some(rect(10, 30)));
+    let near_only = waiting();
+    overlay.shared.select(Some(rect(10, 100_030)));
+    let across = waiting();
+    overlay.shared.select(None);
+    let cleared = waiting();
+    assert_eq!(
+        (near_only, across, cleared),
+        (vec![true, false], vec![true, true], vec![true, true]),
+        "a selection on the first monitor, one across both, then none after it"
+    );
+}
+
+#[test]
 fn show_returns_with_every_window_painted() {
     let _screen = screen();
     let overlay = Overlay::show(
