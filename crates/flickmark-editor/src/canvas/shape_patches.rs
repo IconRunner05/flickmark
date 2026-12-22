@@ -16,7 +16,8 @@ use crate::text::paint_label;
 use crate::{Log, MasksFor};
 
 /// What the canvas shows under each shape of a shadow or border GPUI cannot draw: the pixels
-/// the export draws there, made once for each shape rather than every frame.
+/// the export draws there, made once for each shape rather than every frame. While a shape is
+/// dragged its pixels move with it, so a pixel on an edge can differ from what the drop draws.
 #[derive(Clone)]
 pub(super) struct ShapePatches {
     kind: PatchKind,
