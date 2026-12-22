@@ -27,7 +27,7 @@ pub fn shape_shadow(entry: &ShapeEntry, width: u32, height: u32) -> Result<Optio
     };
     draw(&mut alone.pixmap, entry, None, alone.at)?;
     let mut shadow = alone.blank()?;
-    cast_shadow(&mut shadow, &alone.pixmap);
+    cast_shadow(&mut shadow, &alone.pixmap, (0, 0));
     alone.patch(&shadow)
 }
 
@@ -53,15 +53,20 @@ pub(crate) fn gaussian(blur: u32) -> (u32, Vec<f64>) {
     (reach, weights)
 }
 
-/// Paints onto `pixmap` the shadow of what `layer` covers: its coverage blurred by
-/// [`Style::SHADOW_BLUR`], moved down by [`Style::SHADOW_OFFSET`], in black at
-/// [`Style::SHADOW_ALPHA`]. `layer` is the size of `pixmap`.
-pub(crate) fn cast_shadow(pixmap: &mut Pixmap, layer: &Pixmap) {
-    let width = layer.width() as usize;
-    let height = layer.height() as usize;
+/// Paints onto `pixmap` the shadow of what `layer` covers, `layer`'s top left corner at
+/// `corner` on `pixmap`: its coverage blurred by [`Style::SHADOW_BLUR`], moved down by
+/// [`Style::SHADOW_OFFSET`], in black at [`Style::SHADOW_ALPHA`]. `layer` lies within
+/// `pixmap`.
+pub(crate) fn cast_shadow(pixmap: &mut Pixmap, layer: &Pixmap, corner: (usize, usize)) {
+    let width = pixmap.width() as usize;
+    let height = pixmap.height() as usize;
+    let layer_width = layer.width() as usize;
+    let (into_right, into_down) = corner;
     let Some((left, right, top, bottom)) = covered(layer) else {
         return;
     };
+    let (left, right) = (left + into_right, right + into_right);
+    let (top, bottom) = (top + into_down, bottom + into_down);
     let (reach, weights) = gaussian(Style::SHADOW_BLUR);
     let total: f64 = weights.iter().sum();
     let spread = reach as usize;
@@ -81,9 +86,9 @@ pub(crate) fn cast_shadow(pixmap: &mut Pixmap, layer: &Pixmap) {
     for y in top..=last_row + spread {
         if y <= bottom {
             reached.clear();
-            let row = &layer.pixels()[y * width..(y + 1) * width];
-            for x in (left..=right).filter(|&x| row[x].alpha() > 0) {
-                let coverage = f64::from(row[x].alpha()) / 255.0;
+            let row = &layer.pixels()[(y - into_down) * layer_width..][..layer_width];
+            for x in (left..=right).filter(|&x| row[x - into_right].alpha() > 0) {
+                let coverage = f64::from(row[x - into_right].alpha()) / 255.0;
                 let first = x.saturating_sub(spread).max(first_column);
                 let last = (x + spread).min(last_column);
                 for to in first..=last {
@@ -233,7 +238,7 @@ mod tests {
             let mut layer = Pixmap::new(width, height).unwrap();
             draw(&mut layer, entry, None, Transform::identity()).unwrap();
             let mut shadow = Pixmap::new(width, height).unwrap();
-            cast_shadow(&mut shadow, &layer);
+            cast_shadow(&mut shadow, &layer, (0, 0));
             assert_eq!(
                 shape_shadow(entry, width, height).unwrap(),
                 drawn_patch(&shadow)
@@ -287,7 +292,7 @@ mod tests {
             let mut layer = Pixmap::new(width, height).unwrap();
             draw(&mut layer, entry, None, Transform::identity()).unwrap();
             let mut shadow = Pixmap::new(width, height).unwrap();
-            cast_shadow(&mut shadow, &layer);
+            cast_shadow(&mut shadow, &layer, (0, 0));
             assert_eq!(
                 shape_shadow(entry, width, height).unwrap(),
                 drawn_patch(&shadow).unwrap(),
@@ -359,7 +364,7 @@ mod tests {
         );
         let mut pixmap = Pixmap::new(80, 60).unwrap();
         pixmap.fill(SkiaColor::WHITE);
-        cast_shadow(&mut pixmap, &layer);
+        cast_shadow(&mut pixmap, &layer, (0, 0));
         let (below, above) = (red(&pixmap, 30, 31), red(&pixmap, 30, 18));
         assert!(below < above, "below {below}, above {above}");
         let darkest = (0..60).map(|y| red(&pixmap, 30, y)).min().unwrap();

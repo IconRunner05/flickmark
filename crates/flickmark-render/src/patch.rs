@@ -94,6 +94,11 @@ impl Alone {
         }))
     }
 
+    /// Where this pixmap's top left corner sits on the image, as column and row.
+    pub(crate) fn corner(&self) -> (usize, usize) {
+        (self.left as usize, self.top as usize)
+    }
+
     /// A transparent pixmap the size of this one.
     ///
     /// # Errors

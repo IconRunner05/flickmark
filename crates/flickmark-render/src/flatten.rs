@@ -12,6 +12,7 @@ use tiny_skia::{
 
 use crate::border::draw_border;
 use crate::gamma::coverage_table;
+use crate::patch::Alone;
 use crate::redact::redact;
 use crate::shadow::cast_shadow;
 use crate::{Error, Patch};
@@ -78,9 +79,11 @@ pub fn flatten(document: &Document, masks: &TextMasks) -> Result<Flattened, Erro
     }
     for entry in document.shapes() {
         if entry.style.shadow() {
-            let mut layer = Pixmap::new(pixmap.width(), pixmap.height()).ok_or_else(too_large)?;
-            draw(&mut layer, entry, Some(masks), Transform::identity())?;
-            cast_shadow(&mut pixmap, &layer);
+            let alone = Alone::new(entry, pixmap.width(), pixmap.height(), 0.0, Some(masks))?;
+            if let Some(mut alone) = alone {
+                draw(&mut alone.pixmap, entry, alone.masks.as_ref(), alone.at)?;
+                cast_shadow(&mut pixmap, &alone.pixmap, alone.corner());
+            }
         }
         draw(&mut pixmap, entry, Some(masks), Transform::identity())?;
     }
