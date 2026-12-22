@@ -85,6 +85,13 @@ control what they do.
 - **Crashes**: a crash ends the process and goes to Windows Error Reporting like any
   program's. Flickmark neither turns it off nor configures it, so the PC's WER policy decides
   whether a report, or a memory dump that can hold screen pixels, is kept or sent.
+- **Freed memory**: when Flickmark frees memory it allocated itself, a screenshot's pixels
+  included, it overwrites it with zeros first, including the old copy left behind when a buffer
+  grows. Windows clears memory before another program can use it. Copies in the graphics driver
+  and GPU memory, including the Direct2D bitmaps Flickmark draws from, the clipboard and
+  clipboard history, and Windows' window drawing are outside its reach. A screenshot that is
+  open when Windows writes memory to the pagefile or the hibernation file can be in that file;
+  where BitLocker or device encryption is on, those files are encrypted on disk.
 - **OneDrive**: when OneDrive backs up Pictures (Known Folder Move), the Screenshots
   folder is inside OneDrive and saved images sync to the cloud.
 - **Explorer** keeps its own per-user registry entry for the tray icon, keyed to the
@@ -98,6 +105,7 @@ control what they do.
 | ASLR, DEP and Control Flow Guard are on for the release exe. Rust's prebuilt standard library is not instrumented for Control Flow Guard. | Gate (exe headers) |
 | Flickmark's code is Rust. `unsafe` code is allowed only in `flickmark-win`, which holds its Windows API calls; every other crate forbids it, and every `unsafe` block must carry a `// SAFETY:` comment. GPUI and the `windows` crate have their own `unsafe` code. | Gate (`unsafe` scan; clippy's `undocumented_unsafe_blocks` denied) |
 | Redaction (blur, pixelate) replaces the covered pixels in every copy and save with averages over cells of 8 to 512 pixels, 16 by default; the original pixels are not kept underneath. Large pixelated text in a known font can sometimes be partly guessed back. | Test (`redact.rs`; `a_saved_capture_holds_the_redacted_pixels_not_the_capture` in `delivery.rs`) |
+| Every heap block Flickmark frees is overwritten with zeros before Windows gets it back, including the old copy a growing buffer leaves behind. | Test (`allocator.rs`); CI frees and moves blocks in the release-built field test and reads them back |
 
 ## Known gaps
 
