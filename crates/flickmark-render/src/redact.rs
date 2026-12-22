@@ -23,12 +23,14 @@ pub(crate) fn redact(pixmap: &mut Pixmap, rect: RectF, mode: RedactMode, strengt
     };
     for cell_rows in cells(rows.clone(), cell) {
         for cell_columns in cells(columns.clone(), cell) {
-            let pixels: Vec<_> = cell_rows
-                .clone()
-                .flat_map(|y| cell_columns.clone().map(move |x| (x, y)))
-                .collect();
-            let average = average(pixels.iter().map(|&(x, y)| area.pixel(x, y)));
-            for (x, y) in pixels {
+            let pixels = || {
+                let cell_columns = cell_columns.clone();
+                cell_rows
+                    .clone()
+                    .flat_map(move |y| cell_columns.clone().map(move |x| (x, y)))
+            };
+            let average = average(pixels().map(|(x, y)| area.pixel(x, y)));
+            for (x, y) in pixels() {
                 area.set_pixel(x, y, average);
             }
         }
