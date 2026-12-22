@@ -88,7 +88,18 @@ impl EditorView {
                 factor,
                 around,
                 placement,
-            } => self.placement = Some(placement.zoomed(factor, around)),
+            } => {
+                let zoomed = placement.zoomed(factor, around);
+                #[expect(
+                    clippy::float_cmp,
+                    reason = "at a zoom limit the clamp gives back that limit, the same f32"
+                )]
+                let unchanged = zoomed.scale == placement.scale;
+                if unchanged {
+                    return;
+                }
+                self.placement = Some(zoomed);
+            }
             Pointer::Scroll { by, placement } => {
                 let viewport = self.viewport(window);
                 let scrolled = placement.scrolled(by, viewport.room, viewport.area);
@@ -398,6 +409,50 @@ mod tests {
             notifies.get(),
             1,
             "a scroll at the edge leaves the frame as it was"
+        );
+    }
+
+    #[gpui::test]
+    fn a_zoom_redraws_only_when_it_changes_the_scale(cx: &mut TestAppContext) {
+        let capture = RgbaImage::new(64, 48, vec![255; 64 * 48 * 4]).unwrap();
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            EditorView::new(
+                Document::new(Arc::new(capture)),
+                None,
+                None,
+                Rc::new(|_| None),
+                Rc::new(|_| {}),
+                WindowSurface::Solid,
+                window,
+                cx,
+            )
+        });
+        let notifies = Rc::new(Cell::new(0));
+        let counted = Rc::clone(&notifies);
+        let _counting =
+            cx.update(|_, cx| cx.observe(&view, move |_, _| counted.set(counted.get() + 1)));
+        let mut zoom_in = || {
+            view.update_in(cx, |view, window, cx| {
+                let placement = view.viewport(window).placement;
+                view.pointer(
+                    Pointer::Zoom {
+                        factor: 1.0e6,
+                        around: point(px(17.3), px(9.1)),
+                        placement,
+                    },
+                    window,
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+        };
+        zoom_in();
+        assert_eq!(notifies.get(), 1, "a zoom that changes the scale redraws");
+        zoom_in();
+        assert_eq!(
+            notifies.get(),
+            1,
+            "a zoom at the limit leaves the frame as it was"
         );
     }
 }
