@@ -146,7 +146,7 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for WipingAllocator<A> {
 /// Registers a block of [`LEFT_OUT_OF_DUMPS`] or more with Windows Error Reporting as left out
 /// of its dumps, counting it in [`large_blocks_kept_in_dumps`] when Windows refuses. A null
 /// block, from a failed allocation, is not registered.
-fn leave_out_of_dumps(block: *mut u8, size: usize) {
+pub(crate) fn leave_out_of_dumps(block: *mut u8, size: usize) {
     if block.is_null() || size < LEFT_OUT_OF_DUMPS {
         return;
     }
@@ -161,7 +161,7 @@ fn leave_out_of_dumps(block: *mut u8, size: usize) {
 
 /// Takes a large block's registration back before the block is freed, so the range does not
 /// stay left out once something else is allocated there.
-fn put_back_in_dumps(block: *mut u8, size: usize) {
+pub(crate) fn put_back_in_dumps(block: *mut u8, size: usize) {
     if size < LEFT_OUT_OF_DUMPS {
         return;
     }

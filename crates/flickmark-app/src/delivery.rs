@@ -6,8 +6,10 @@ use std::sync::{Arc, LazyLock};
 use flickmark_core::{
     Delivered, DeliveryError, Document, Output, RgbaImage, SaveFormat, Saving, Settings,
 };
-use flickmark_render::{Flattened, Format, encode, flatten};
-use flickmark_win::clipboard::copy_image;
+use flickmark_render::{
+    Flattened, Format, clipboard_bitmap_size, encode, flatten, write_clipboard_bitmap,
+};
+use flickmark_win::clipboard::{ClipboardBitmap, copy_image};
 use flickmark_win::log::LogFailure;
 use flickmark_win::save::{self, FolderError, SaveError, Stamp, Template};
 use flickmark_win::text;
@@ -36,7 +38,10 @@ pub(crate) fn deliver(
 /// A delivery with everything but the clipboard done: the copy's two encodings, waiting
 /// for the UI thread, or the saved file.
 pub(crate) enum Ready {
-    Copy { bitmap: Vec<u8>, png: Vec<u8> },
+    Copy {
+        bitmap: ClipboardBitmap,
+        png: Vec<u8>,
+    },
     Saved(PathBuf),
 }
 
@@ -55,8 +60,7 @@ pub(crate) fn prepare(
     let image = flattened(document, log)?;
     match output {
         Output::Copy => Ok(Ready::Copy {
-            bitmap: encode(&image, Format::ClipboardBitmap)
-                .map_err(|error| from_render(&error, log))?,
+            bitmap: clipboard_bitmap(&image, log)?,
             png: encode(&image, Format::Png).map_err(|error| from_render(&error, log))?,
         }),
         Output::Save => {
@@ -82,7 +86,7 @@ pub(crate) fn prepare(
 pub(crate) fn land(ready: Ready, log: LogFailure) -> Result<Delivered, DeliveryError> {
     match ready {
         Ready::Copy { bitmap, png } => {
-            copy_image(&bitmap, &png, log).map_err(|cause| {
+            copy_image(bitmap, &png, log).map_err(|cause| {
                 log("clipboard not_copied", &cause);
                 DeliveryError::ClipboardBusy
             })?;
@@ -156,6 +160,18 @@ pub(crate) fn dragged(image: &Arc<RgbaImage>, log: LogFailure) -> Result<Dragged
         bitmap: encode(&image, Format::ClipboardBitmap)
             .map_err(|error| from_render(&error, log))?,
     })
+}
+
+/// `image` as the packed `CF_DIBV5` a copy puts on the clipboard, written in the block the
+/// clipboard takes.
+fn clipboard_bitmap(image: &Flattened, log: LogFailure) -> Result<ClipboardBitmap, DeliveryError> {
+    let size = clipboard_bitmap_size(image).map_err(|error| from_render(&error, log))?;
+    let mut bitmap = ClipboardBitmap::zeroed(size).map_err(|cause| {
+        log("clipboard_bitmap not_allocated", &cause);
+        DeliveryError::ImageNotMade
+    })?;
+    write_clipboard_bitmap(image, bitmap.bytes_mut()).map_err(|error| from_render(&error, log))?;
+    Ok(bitmap)
 }
 
 fn flattened(document: &Document, log: LogFailure) -> Result<Flattened, DeliveryError> {
@@ -430,6 +446,27 @@ mod tests {
         let median = copies[2];
         // flickmark-fieldtest --budgets --copy judges this line.
         println!("perf copy median_us={} all={copies:?}", median.as_micros());
+    }
+
+    #[test]
+    fn a_copy_readies_the_redacted_document_as_the_bitmap_a_drag_offers() {
+        let document = redacted_document();
+        let expected = encode(
+            &flattened(&document, &|_, _| {}).expect("flattened"),
+            Format::ClipboardBitmap,
+        )
+        .expect("the clipboard's bitmap");
+        let ready = prepare(
+            Output::Copy,
+            &document,
+            &Settings::default(),
+            &NO_POLICY,
+            &|_, _| {},
+        );
+        let Ok(Ready::Copy { mut bitmap, .. }) = ready else {
+            panic!("a copy is made ready");
+        };
+        assert_eq!(bitmap.bytes_mut(), expected);
     }
 
     #[test]
