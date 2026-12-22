@@ -18,8 +18,8 @@ use flickmark_win::field_test::dpi::{
 };
 use flickmark_win::field_test::freed_memory::freed_blocks_are_wiped;
 use flickmark_win::field_test::{
-    copies_while_watched, edit_and_close, exit_running_tray, monitors, open_and_cancel_full_screen,
-    open_and_cancel_overlays,
+    copies_while_watched, edit_and_close, edit_and_copy, exit_running_tray, monitors,
+    open_and_cancel_full_screen, open_and_cancel_overlays,
 };
 use flickmark_win::log::since_start;
 
@@ -72,6 +72,9 @@ fn main() {
         [_, flag, times, log] if flag == "--copies-while-watched" => {
             std::process::exit(copies_watched(times, log))
         }
+        [_, flag, times, log] if flag == "--editor-copies" => {
+            std::process::exit(editor_copies(times, log))
+        }
         [_, flag, width, height, step, dpi] if flag == "--set-scale" => {
             let (Ok(width), Ok(height), Ok(step), Ok(dpi)) =
                 (width.parse(), height.parse(), step.parse(), dpi.parse())
@@ -112,7 +115,7 @@ fn main() {
                  [--copy COPY_OUTPUT] [--bench REPORT] \
                  | --set-scale WIDTH HEIGHT STEP DPI | --copy-at-scale WIDTH HEIGHT DPI LOG \
                  | --monitors COUNT | --set-monitor-scale DEVICE DPI \
-                 | --copies-while-watched COUNT LOG | --freed-memory \
+                 | --copies-while-watched COUNT LOG | --editor-copies COUNT LOG | --freed-memory \
                  | --device-loss SECONDS"
             );
             std::process::exit(2);
@@ -217,6 +220,36 @@ fn freed_memory() -> i32 {
         }
         Err(error) => {
             eprintln!("FAIL: {error}");
+            1
+        }
+    }
+}
+
+/// `--editor-copies TIMES LOG`: once the exe's tray is ready, opens the editor on a full-screen
+/// capture and copies from it TIMES times, for the exe's `editor_copy` lines.
+fn editor_copies(times: &str, log: &str) -> i32 {
+    let Ok(times) = times.parse() else {
+        eprintln!("--editor-copies takes a count, not {times:?}");
+        return 2;
+    };
+    let log = Path::new(log);
+    if let Err(error) = wait_for_tray(log) {
+        eprintln!("{error}");
+        return 1;
+    }
+    match edit_and_copy(
+        times,
+        COPY_TIMEOUT,
+        || perf_lines(log, "overlay", "overlay_visible_ms") > 0,
+        || perf_lines(log, "editor_open", "first_frame_ms") > 0,
+        || perf_lines(log, "editor_copy", "copied_ms"),
+    ) {
+        Ok(copied) => {
+            println!("{copied} of {times} editor copies reached the clipboard");
+            i32::from(copied < times)
+        }
+        Err(error) => {
+            eprintln!("{error}");
             1
         }
     }

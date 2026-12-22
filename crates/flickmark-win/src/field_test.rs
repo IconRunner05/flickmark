@@ -29,7 +29,7 @@ use windows::Win32::System::Ole::{CF_DIBV5, CF_UNICODETEXT};
 use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY, VK_CONTROL, VK_E, VK_ESCAPE, VK_SHIFT,
+    VIRTUAL_KEY, VK_C, VK_CONTROL, VK_E, VK_ESCAPE, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, FindWindowW, GetForegroundWindow, IsWindow, MSG, MsgWaitForMultipleObjects,
@@ -564,6 +564,47 @@ pub fn edit_and_close(
     sample_timeout: Duration,
     sampled: impl FnMut() -> bool,
 ) -> Result<(), EditorRunError> {
+    edit(timeout, shown, drawn)?;
+    if !within(sample_timeout, sampled) {
+        return Err(EditorRunError::NotSampled);
+    }
+    close_editor()
+}
+
+/// Editor copies: opens the editor as [`edit_and_close`] does, presses Ctrl+C in it `times`,
+/// each once `copies` has counted the one before or `timeout` has passed, and closes it.
+/// Returns how many presses ended in a copy that `copies` counted within `timeout`.
+///
+/// # Errors
+///
+/// [`EditorRunError`] for the first step of opening or closing the editor that Windows refused
+/// or that did not happen in time.
+pub fn edit_and_copy(
+    times: u32,
+    timeout: Duration,
+    shown: impl FnMut() -> bool,
+    drawn: impl FnMut() -> bool,
+    mut copies: impl FnMut() -> u32,
+) -> Result<u32, EditorRunError> {
+    edit(timeout, shown, drawn)?;
+    let mut delivered = 0;
+    for _ in 0..times {
+        let before = copies();
+        if press(&[VK_CONTROL, VK_C]) == 4 && within(timeout, || copies() > before) {
+            delivered += 1;
+        }
+    }
+    close_editor()?;
+    Ok(delivered)
+}
+
+/// Presses [`FULL_SCREEN`], then E once the overlay is `shown`, and waits until the editor is
+/// `drawn`.
+fn edit(
+    timeout: Duration,
+    shown: impl FnMut() -> bool,
+    drawn: impl FnMut() -> bool,
+) -> Result<(), EditorRunError> {
     if press(&FULL_SCREEN) != 6 {
         return Err(EditorRunError::KeysRefused("Ctrl+Shift+7"));
     }
@@ -576,9 +617,10 @@ pub fn edit_and_close(
     if !within(timeout, drawn) {
         return Err(EditorRunError::NotDrawn);
     }
-    if !within(sample_timeout, sampled) {
-        return Err(EditorRunError::NotSampled);
-    }
+    Ok(())
+}
+
+fn close_editor() -> Result<(), EditorRunError> {
     // GPUI's window class and the editor's fixed title, so no window's own title is read.
     // SAFETY: a lookup by two 'static strings; no window is touched.
     let editor = unsafe { FindWindowW(w!("Zed::Window"), w!("Flickmark")) }

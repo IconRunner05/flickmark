@@ -59,13 +59,20 @@ pub(super) fn open_editor(
 fn editor_deliver(session: &Rc<Session>) -> impl Fn(Output, &Document, Landed) + 'static {
     let session = Rc::clone(session);
     move |output, document, landed| {
-        landed(deliver(
+        let asked = Instant::now();
+        let delivered = deliver(
             output,
             document,
             &session.saving_settings(),
             session.policy.saving(),
             &|event, error| session.log_failure("delivery", event, error),
-        ));
+        );
+        if let Ok(Delivered::Copied) = delivered {
+            // All of the copy runs on this thread.
+            let copied = asked.elapsed().as_millis();
+            session.perf(|_| format!("editor_copy copied_ms={copied} ui_ms={copied}"));
+        }
+        landed(delivered);
     }
 }
 
