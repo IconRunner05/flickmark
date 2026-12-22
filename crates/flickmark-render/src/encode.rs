@@ -1,3 +1,5 @@
+use std::io::Write;
+
 use flickmark_core::RgbaImage;
 use image::ExtendedColorType;
 use image::ImageEncoder;
@@ -31,9 +33,13 @@ pub fn encode(flattened: &Flattened, format: Format) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
     let (width, height, pixels) = (image.width(), image.height(), image.pixels());
     match format {
-        Format::Png => PngEncoder::new(&mut bytes)
-            .write_image(pixels, width, height, ExtendedColorType::Rgba8)
-            .map_err(Error::Encode)?,
+        Format::Png => {
+            let mut output = PngOutput(bytes);
+            PngEncoder::new(&mut output)
+                .write_image(pixels, width, height, ExtendedColorType::Rgba8)
+                .map_err(Error::Encode)?;
+            bytes = output.0;
+        }
         Format::Jpeg => {
             let rgb: Vec<u8> = pixels
                 .as_chunks::<4>()
@@ -64,6 +70,30 @@ pub fn encode(flattened: &Flattened, format: Format) -> Result<Vec<u8>, Error> {
         }
     }
     Ok(bytes)
+}
+
+/// A PNG as the encoder writes it, grown to each write's size rather than doubled.
+///
+/// The encoder compresses the whole image first and then writes it in one call, followed by
+/// its chunk's CRC and the end chunk. Room for those 16 bytes, kept at every growth, makes the
+/// compressed image the output's one large allocation, where doubling would make a second
+/// twice its size for the CRC.
+struct PngOutput(Vec<u8>);
+
+const PNG_TRAILER: usize = 16;
+
+impl Write for PngOutput {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.0.capacity() - self.0.len() < bytes.len() {
+            self.0.reserve_exact(bytes.len() + PNG_TRAILER);
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 const FILE_HEADER_SIZE: u32 = 14;
@@ -140,6 +170,41 @@ mod tests {
         image::load_from_memory_with_format(bytes, format)
             .unwrap()
             .into_rgba8()
+    }
+
+    /// 64 by 48 with no two rows alike, so the compressed image is well past the header.
+    fn busy() -> RgbaImage {
+        let pixels = (0..48_u8)
+            .flat_map(|row| {
+                (0..64_u8).flat_map(move |column| {
+                    [row.wrapping_mul(column).wrapping_mul(97), row, column, 255]
+                })
+            })
+            .collect();
+        RgbaImage::new(64, 48, pixels).unwrap()
+    }
+
+    #[test]
+    fn png_is_the_image_crates_own_encoding_in_an_output_of_exactly_its_size() {
+        let image = busy();
+        let mut plain = Vec::new();
+        PngEncoder::new(&mut plain)
+            .write_image(image.pixels(), 64, 48, ExtendedColorType::Rgba8)
+            .unwrap();
+        let png = encode(&Flattened::fixture(image), Format::Png).unwrap();
+        assert_eq!(png, plain, "the same bytes as the image crate writes");
+        assert_eq!(png.capacity(), png.len(), "no room left over from doubling");
+    }
+
+    #[test]
+    fn the_png_output_takes_the_crc_and_end_chunk_after_the_image_without_growing() {
+        let mut output = PngOutput(Vec::new());
+        output.write_all(&[0; 8]).unwrap();
+        output.write_all(&[1; 4096]).unwrap();
+        let grown = (output.0.as_ptr(), output.0.capacity());
+        output.write_all(&[2; 4]).unwrap();
+        output.write_all(&[3; 12]).unwrap();
+        assert_eq!((output.0.as_ptr(), output.0.capacity()), grown);
     }
 
     #[test]
