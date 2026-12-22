@@ -20,6 +20,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_RadioButtonControlTypeId, UIA_SelectionItemPatternId, UIA_SliderControlTypeId,
     UIA_TogglePatternId, UIA_ToolBarControlTypeId, UIA_ValueValuePropertyId,
 };
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
     KEYEVENTF_UNICODE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
@@ -302,17 +303,23 @@ pub fn offered_to_window_pick(window: NonZeroIsize) -> bool {
     crate::capture::pickable(window_handle(window))
 }
 
-/// Asks `window` what part of it the point `client` is over, in physical pixels from the
-/// top-left of its client area, as Windows asks it once the pointer has moved there. It first
-/// tells the window the pointer moved to that point, so the window's hover state changes as a
-/// real move would change it.
+/// Asks `window` what part of it the point `client` is over, in device-independent pixels from
+/// the top-left of its client area, so one point names the same spot at every scale. Windows
+/// asks it the same once the pointer has moved there. It first tells the window the pointer
+/// moved to that point, so the window's hover state changes as a real move would change it.
 ///
 /// # Errors
 ///
-/// [`Error::HitTestFailed`] if the point is off any screen Windows can name, or the window
-/// does not answer within 5 s.
+/// [`Error::HitTestFailed`] if the window is gone, the point is off any screen Windows can
+/// name, or the window does not answer within 5 s.
 pub fn hit_test(window: NonZeroIsize, client: (i32, i32)) -> Result<HitArea, Error> {
     let window = window_handle(window);
+    // SAFETY: any handle may be asked; one to no window answers 0.
+    let dpi = unsafe { GetDpiForWindow(window) }.cast_signed();
+    if dpi == 0 {
+        return Err(Error::HitTestFailed(windows::core::Error::from_thread()));
+    }
+    let client = (client.0 * dpi / 96, client.1 * dpi / 96);
     let (Ok(client_x), Ok(client_y)) = (i16::try_from(client.0), i16::try_from(client.1)) else {
         return Err(Error::HitTestFailed(E_INVALIDARG.into()));
     };

@@ -35,9 +35,9 @@ const PATIENCE: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(50);
 // GPUI quitting on a closed window returns from `run` well inside this.
 const STILL_RUNNING: Duration = Duration::from_secs(1);
-// 10 physical pixels down and 250 across is the caption row's empty space at any scale
-// from 100% to 250%, right of the "Settings" title and left of the caption buttons.
-const CAPTION_SPACE: (i32, i32) = (250, 10);
+// Halfway down the 48-pixel caption row, below the resize edge Windows puts along a window's
+// top, and 250 across, right of the "Settings" title and left of the caption buttons.
+const CAPTION_SPACE: (i32, i32) = (250, 24);
 
 fn main() {
     let exe = std::env::current_exe()
