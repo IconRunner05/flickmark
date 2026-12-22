@@ -1,12 +1,12 @@
 use flickmark_core::{TabDirection, ToolbarControl};
 use windows::Win32::Foundation::HWND;
-
-use crate::{Error, key_taken};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey,
     VIRTUAL_KEY, VK_C, VK_DOWN, VK_E, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_S, VK_SPACE,
     VK_TAB, VK_UP, VK_W,
 };
+
+use crate::{Error, key_taken};
 
 const SHIFT_NUDGE: i32 = 10;
 
