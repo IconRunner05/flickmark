@@ -6,8 +6,8 @@ use tiny_skia::{
     BlendMode, FillRule, LineCap, LineJoin, Mask, Path, PathBuilder, Pixmap, Stroke, Transform,
 };
 
-use crate::flatten::{filled, glyphs, paint, polyline, rounded_rect, skia_rect};
 use crate::patch::Alone;
+use crate::shape::{filled, glyphs, paint, polyline, rounded_rect, skia_rect};
 use crate::{Error, Patch};
 
 /// The border `entry` has on an image of `width` by `height`, drawn alone as the export draws

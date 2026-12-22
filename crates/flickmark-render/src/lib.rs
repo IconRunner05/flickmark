@@ -10,6 +10,7 @@ mod highlight;
 mod patch;
 mod redact;
 mod shadow;
+mod shape;
 mod thumbnail;
 
 use flickmark_core::{ImageError, RectF, ShapeId};

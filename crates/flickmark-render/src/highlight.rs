@@ -1,7 +1,7 @@
 use flickmark_core::{Color, HighlightStrength, RectF, RgbaImage};
 
-use crate::flatten::highlight;
 use crate::patch::Region;
+use crate::shape::highlight;
 use crate::{Error, Patch};
 
 /// The pixels a highlight of `rect` in `color` at `strength` leaves of `image`, exactly as an

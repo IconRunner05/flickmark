@@ -1,8 +1,8 @@
 use flickmark_core::{Color, ShapeEntry, Style};
 use tiny_skia::Pixmap;
 
-use crate::flatten::{draw, source_over};
 use crate::patch::{Alone, covered};
+use crate::shape::{draw, source_over};
 use crate::{Error, Patch};
 
 /// The shadow `entry` casts on an image of `width` by `height`, drawn alone as the export
