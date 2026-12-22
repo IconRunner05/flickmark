@@ -208,8 +208,11 @@ fn apply_settings(session: &Session, changed: Settings) -> Applied {
         .borrow_mut()
         .set_hotkeys(&wanted)
         .into_iter()
-        .filter_map(|request| match request {
-            Request::Capture(action) => Some(action),
+        .filter_map(|(request, why)| match request {
+            Request::Capture(action) => {
+                session.log_failure("settings", "hotkey_kept_back", &why);
+                Some(action)
+            }
             Request::EditLastCapture
             | Request::SaveLastCapture
             | Request::OpenSettings

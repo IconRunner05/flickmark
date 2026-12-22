@@ -226,7 +226,7 @@ fn started(
             Err(error) => format!("{request:?} {hotkey} not_registered {error}"),
         });
     }
-    let text = start_warnings(&session.tray.borrow(), earlier);
+    let text = start_warnings(session.tray.borrow().hotkeys(), earlier);
     if !text.is_empty() {
         session.warn(Warning::Said {
             kind: "start",
@@ -323,19 +323,23 @@ fn tray_hotkeys(settings: &Settings) -> ([(Request, Hotkey); 5], Option<String>)
     (hotkeys, fallback)
 }
 
-/// What start-up has to tell the user, in one line: `earlier`, then each hotkey another program
-/// holds.
-fn start_warnings(tray: &Tray, earlier: [Option<String>; 3]) -> String {
-    let taken = tray
-        .hotkeys()
-        .filter(|(_, _, registered)| registered.is_err())
-        .map(|(_, hotkey, _)| {
-            format!("{hotkey} is taken by another program, so it does not capture. Choose another in flickmark.toml.")
-        });
+/// What start-up has to tell the user, in one line: `earlier`, then each of `hotkeys` that
+/// Windows did not register, saying whether another program holds it.
+fn start_warnings<'a>(
+    hotkeys: impl Iterator<Item = (Request, Hotkey, Result<(), &'a flickmark_win::Error>)>,
+    earlier: [Option<String>; 3],
+) -> String {
+    let unregistered = hotkeys.filter_map(|(_, hotkey, registered)| match registered {
+        Ok(()) => None,
+        Err(flickmark_win::Error::HotkeyTaken) => Some(format!(
+            "{hotkey} is taken by another program, so it does not capture. Choose another in flickmark.toml."
+        )),
+        Err(error) => Some(format!("{hotkey} could not be registered: {error}.")),
+    });
     earlier
         .into_iter()
         .flatten()
-        .chain(taken)
+        .chain(unregistered)
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -709,6 +713,30 @@ fn describe(problem: &SettingsProblem) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_tells_a_held_hotkey_apart_from_one_windows_refused_for_another_reason() {
+        let (hotkeys, _) = tray_hotkeys(&Settings::default());
+        let [(held_request, held), (refused_request, refused), ..] = hotkeys[..] else {
+            panic!("the default settings have at least two hotkeys");
+        };
+        let taken = flickmark_win::Error::HotkeyTaken;
+        let other = flickmark_win::Error::NoCaptures;
+        let text = start_warnings(
+            [
+                (held_request, held, Err(&taken)),
+                (refused_request, refused, Err(&other)),
+            ]
+            .into_iter(),
+            [None, None, None],
+        );
+        assert_eq!(
+            text,
+            format!(
+                "{held} is taken by another program, so it does not capture. Choose another in flickmark.toml. {refused} could not be registered: {other}."
+            )
+        );
+    }
 
     #[test]
     fn start_registers_the_window_hotkey_alt_prtsc_by_default() {

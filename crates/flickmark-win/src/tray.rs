@@ -22,10 +22,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
-use crate::Error;
 use crate::struct_size;
 use crate::tray_icon::{TaskbarShade, TrayIcon};
 use crate::window_state;
+use crate::{Error, key_taken};
 
 const WINDOW_CLASS: PCWSTR = w!("FlickmarkTray");
 // The only message a second launch sends. Its parameters are always zero and never read.
@@ -162,8 +162,9 @@ impl Tray {
 
     /// Moves each request in `wanted` to its new hotkey. Every changed hotkey is
     /// released before any is registered, so two requests can swap keys. A request whose new
-    /// hotkey another program holds goes back to its old one, and is returned.
-    pub fn set_hotkeys(&mut self, wanted: &[(Request, Hotkey)]) -> Vec<Request> {
+    /// hotkey Windows will not register, most often because another program holds it, goes
+    /// back to its old one, and is returned with why.
+    pub fn set_hotkeys(&mut self, wanted: &[(Request, Hotkey)]) -> Vec<(Request, Error)> {
         let moves: Vec<(usize, Hotkey)> = self
             .hotkeys
             .iter()
@@ -176,18 +177,18 @@ impl Tray {
         for &(index, _) in &moves {
             self.release(index);
         }
-        let mut taken = Vec::new();
+        let mut kept_back = Vec::new();
         for (index, new) in moves {
             let (request, old, _) = self.hotkeys[index];
-            self.hotkeys[index] = if register(self.window, index, new).is_ok() {
-                (request, new, Ok(()))
-            } else {
-                // Only a held key fails RegisterHotKey here, and `taken` reports it.
-                taken.push(request);
-                (request, old, register(self.window, index, old))
+            self.hotkeys[index] = match register(self.window, index, new) {
+                Ok(()) => (request, new, Ok(())),
+                Err(error) => {
+                    kept_back.push((request, error));
+                    (request, old, register(self.window, index, old))
+                }
             };
         }
-        taken
+        kept_back
     }
 
     /// Leaves Settings out of the tray menu, for the organisation's `HideSettings` policy.
@@ -323,9 +324,14 @@ fn signal_capture(window: HWND) -> Result<(), Error> {
 /// Registers `hotkey` on `window` as the hotkey at `index`, whose `WM_HOTKEY` id is one more.
 fn register(window: HWND, index: usize, hotkey: Hotkey) -> Result<(), Error> {
     let (modifiers, key) = virtual_key(hotkey);
-    // SAFETY: `window` is the tray's live window, on this thread.
-    unsafe { RegisterHotKey(Some(window), hotkey_id(index), modifiers, key) }
-        .map_err(Error::HotkeyTaken)
+    // SAFETY: `window` is the tray's window, on this thread; a refusal is returned.
+    let took =
+        key_taken(unsafe { RegisterHotKey(Some(window), hotkey_id(index), modifiers, key) })?;
+    if took {
+        Ok(())
+    } else {
+        Err(Error::HotkeyTaken)
+    }
 }
 
 fn hotkey_id(index: usize) -> i32 {
@@ -589,6 +595,7 @@ mod tests {
     use std::rc::Rc;
     use std::time::{Duration, Instant};
 
+    use windows::Win32::Foundation::ERROR_INVALID_WINDOW_HANDLE;
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_F24;
     use windows::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, IsWindow, MSG, PM_REMOVE, PeekMessageW, SendMessageW,
@@ -731,7 +738,7 @@ mod tests {
             (
                 Request::Capture(HotkeyAction::Region),
                 _,
-                Err(Error::HotkeyTaken(_))
+                Err(Error::HotkeyTaken)
             )
         ));
         assert!(matches!(
@@ -760,16 +767,35 @@ mod tests {
         let mut tray =
             Tray::create(&[(region, first), (screen, second)], |_| {}).expect("the tray");
         let swapped = tray.set_hotkeys(&[(region, second), (screen, first)]);
-        assert_eq!(swapped, []);
+        assert!(swapped.is_empty(), "a swap kept a key back: {swapped:?}");
         let now: Vec<_> = tray.hotkeys().collect();
         assert!(matches!(now[0], (_, key, Ok(())) if key == second));
         assert!(matches!(now[1], (_, key, Ok(())) if key == first));
 
         let other = Tray::create(&[(region, held)], |_| {}).expect("the other program");
-        assert_eq!(tray.set_hotkeys(&[(region, held)]), [region]);
+        let kept_back = tray.set_hotkeys(&[(region, held)]);
+        assert!(
+            matches!(kept_back[..], [(request, Error::HotkeyTaken)] if request == region),
+            "the held key was not kept back as taken: {kept_back:?}"
+        );
         assert!(matches!(tray.hotkeys().next(), Some((_, key, Ok(()))) if key == second));
         assert!(in_use(second), "the region keeps its old key registered");
         drop(other);
+    }
+
+    #[test]
+    fn a_hotkey_windows_refuses_for_another_reason_is_an_error_not_a_taken_key() {
+        // No window has this handle, so Windows refuses the key for that, not because another
+        // program holds it.
+        let refused = register(
+            HWND(std::ptr::without_provenance_mut(0x7FFF_FFF0)),
+            0,
+            hotkey("Ctrl+Alt+F17"),
+        );
+        assert!(
+            matches!(&refused, Err(Error::KeyRefused(error)) if error.code() == ERROR_INVALID_WINDOW_HANDLE.to_hresult()),
+            "a key refused for no window was taken as held: {refused:?}"
+        );
     }
 
     #[test]

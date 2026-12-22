@@ -177,7 +177,7 @@ pub enum Error {
     #[error("the monitor is too small for the capture panel")]
     MonitorTooSmall,
     #[error("another program has taken the hotkey")]
-    HotkeyTaken(#[source] windows::core::Error),
+    HotkeyTaken,
     #[error("Windows refused a key for a reason other than another program holding it")]
     KeyRefused(#[source] windows::core::Error),
     #[error("Windows refused to copy the screen")]
