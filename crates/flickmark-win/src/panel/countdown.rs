@@ -404,11 +404,20 @@ mod tests {
     #[test]
     fn a_three_second_countdown_elapses_once_after_three_seconds_and_hides_first() {
         let _screen = screen();
+        let before = Instant::now();
         let (countdown, heard) = started(Timer::Three);
-        pump(Duration::from_millis(2_700));
-        assert!(heard.borrow().is_empty(), "elapsed early");
-        assert!(visible(&countdown));
-        pump(Duration::from_millis(1_000));
+        // The countdown's three seconds start inside `start`, and one slow message can run
+        // the pump past its deadline, so the check is when the end was heard, not a fixed wait.
+        while heard.borrow().is_empty() && before.elapsed() < Duration::from_secs(4) {
+            assert!(visible(&countdown));
+            pump(Duration::from_millis(20));
+        }
+        assert!(
+            before.elapsed() >= Duration::from_secs(3),
+            "elapsed early, after {:?}",
+            before.elapsed()
+        );
+        pump(Duration::from_millis(300));
         assert_eq!(*heard.borrow(), ["elapsed"]);
         assert!(!visible(&countdown));
     }
