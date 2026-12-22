@@ -139,6 +139,7 @@ fn on_tray_request(app: &AsyncApp, session: Rc<Session>, request: Request) {
         let prepared = worker.background_executor().spawn(async move { work() });
         worker.spawn(async move |_| landed(prepared.await)).detach();
     };
+    let quitter = app.clone();
     let opener = app.clone();
     let editing = Rc::clone(&session);
     let pass_on = move |image: RgbaImage, to: Handoff| {
@@ -167,7 +168,15 @@ fn on_tray_request(app: &AsyncApp, session: Rc<Session>, request: Request) {
                 Request::EditLastCapture => return thumbnail::edit_last(&session, &pass_on),
                 Request::SaveLastCapture => return thumbnail::save_last(&session),
                 Request::OpenSettings => return open_settings(cx, &session),
-                Request::Exit => return cx.quit(),
+                Request::Exit => {
+                    // A Save or copy asked for before Exit still lands, and a Save leaves no
+                    // partial file behind.
+                    return session.landings.once_all_landed(Box::new(move || {
+                        quitter
+                            .spawn(async move |cx| cx.update(|cx| cx.quit()))
+                            .detach();
+                    }));
+                }
             };
             capture(&session, shot, asked, defer, pass_on, offload);
         });

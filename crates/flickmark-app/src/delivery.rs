@@ -99,6 +99,7 @@ pub(crate) struct Landings {
     asked: Cell<u64>,
     landed: Cell<u64>,
     waiting: RefCell<BTreeMap<u64, Box<dyn FnOnce()>>>,
+    once_all_landed: RefCell<Option<Box<dyn FnOnce()>>>,
 }
 
 impl Landings {
@@ -116,11 +117,31 @@ impl Landings {
         loop {
             let next = self.landed.get();
             let Some(land) = self.waiting.borrow_mut().remove(&next) else {
-                return;
+                break;
             };
             self.landed.set(next + 1);
             land();
         }
+        if self.all_landed() {
+            let then = self.once_all_landed.borrow_mut().take();
+            if let Some(then) = then {
+                then();
+            }
+        }
+    }
+
+    /// Runs `then` now if every delivery asked for has landed, or else once the last of them
+    /// lands.
+    pub(crate) fn once_all_landed(&self, then: Box<dyn FnOnce()>) {
+        if self.all_landed() {
+            then();
+        } else {
+            *self.once_all_landed.borrow_mut() = Some(then);
+        }
+    }
+
+    fn all_landed(&self) -> bool {
+        self.landed.get() == self.asked.get()
     }
 }
 
@@ -311,6 +332,22 @@ mod tests {
             }
         }
         assert_eq!(*landed.borrow(), places);
+    }
+
+    #[test]
+    fn what_waits_for_every_delivery_runs_only_once_the_last_one_lands() {
+        let landings = Landings::default();
+        let ran = std::rc::Rc::new(Cell::new(0));
+        let counted = std::rc::Rc::clone(&ran);
+        let places: Vec<u64> = (0..2).map(|_| landings.ask()).collect();
+        landings.once_all_landed(Box::new(move || counted.set(counted.get() + 1)));
+        landings.arrived(places[1], Box::new(|| {}));
+        assert_eq!(ran.get(), 0, "it ran with the first delivery still out");
+        landings.arrived(places[0], Box::new(|| {}));
+        assert_eq!(ran.get(), 1, "it did not run once both had landed");
+        let counted = std::rc::Rc::clone(&ran);
+        landings.once_all_landed(Box::new(move || counted.set(counted.get() + 1)));
+        assert_eq!(ran.get(), 2, "with nothing out it did not run at once");
     }
 
     const NO_POLICY: Saving = Saving::Allowed {
