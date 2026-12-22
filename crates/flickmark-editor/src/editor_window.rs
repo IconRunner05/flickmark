@@ -703,7 +703,7 @@ impl Render for EditorView {
             .relative()
             .flex()
             .flex_col()
-            .bg(theme.backdrop)
+            .child(self.backdrop(window, theme))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))

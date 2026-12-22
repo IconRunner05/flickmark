@@ -4,7 +4,7 @@ use std::sync::Arc;
 use flickmark_core::{Color, KeyAction, RgbaImage, Tool};
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Role,
-    StatefulInteractiveElement, Styled, Window, div, point, px,
+    StatefulInteractiveElement, Styled, Window, div, fill, point, px,
 };
 
 use super::shadow::{Look, Pieces};
@@ -34,6 +34,31 @@ impl EditorView {
             room,
             actual_scale,
         }
+    }
+
+    /// The window's backdrop: everywhere but under an opaque capture, round which it is four
+    /// strips reaching a pixel under the image's edge, so almost none is painted where none shows.
+    pub(super) fn backdrop(&self, window: &Window, theme: Theme) -> AnyElement {
+        let color = theme.backdrop;
+        if let Capture::SeeThrough = self.capture {
+            return div().absolute().inset_0().bg(color).into_any_element();
+        }
+        let viewport = self.viewport(window);
+        let document = Rc::clone(&self.document);
+        gpui::canvas(
+            |_, _, _| {},
+            move |window_bounds, (), window, _| {
+                let scale_factor = window.scale_factor();
+                let (canvas, fit) = on_canvas(&viewport, document.base(), scale_factor);
+                let image = under_the_image(&fit, canvas, scale_factor);
+                for strip in strips_round(window_bounds, image) {
+                    window.paint_quad(fill(strip, color));
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
     }
 
     /// The part of the canvas the image's card backs, as [`card_bounds`] finds it.
@@ -180,6 +205,37 @@ pub(super) fn drop_shadow() -> Look {
     }
 }
 
+/// Where the backdrop leaves a hole under an opaque image: the whole device pixels the image's
+/// shown part on `canvas` covers, less one more all round, so the image covers the hole's rim
+/// however GPUI rounds the image's edges and clip.
+fn under_the_image(fit: &Fit, canvas: Bounds<Pixels>, scale_factor: f32) -> Bounds<Pixels> {
+    let shown = fit.bounds(fit.shown).intersect(&canvas);
+    let device = |at: Pixels, round: fn(f32) -> f32| round(f32::from(at) * scale_factor);
+    let (left, top) = (
+        device(shown.left(), f32::ceil) + 1.0,
+        device(shown.top(), f32::ceil) + 1.0,
+    );
+    let (right, bottom) = (
+        (device(shown.right(), f32::floor) - 1.0).max(left),
+        (device(shown.bottom(), f32::floor) - 1.0).max(top),
+    );
+    Bounds::from_corners(
+        point(px(left / scale_factor), px(top / scale_factor)),
+        point(px(right / scale_factor), px(bottom / scale_factor)),
+    )
+}
+
+/// The parts of `whole` round `hole`: the rows above and below it, and the columns beside it.
+fn strips_round(whole: Bounds<Pixels>, hole: Bounds<Pixels>) -> [Bounds<Pixels>; 4] {
+    let (left, right) = (whole.left(), whole.right());
+    [
+        Bounds::from_corners(whole.origin, point(right, hole.top())),
+        Bounds::from_corners(point(left, hole.bottom()), whole.bottom_right()),
+        Bounds::from_corners(point(left, hole.top()), hole.bottom_left()),
+        Bounds::from_corners(hole.top_right(), point(right, hole.bottom())),
+    ]
+}
+
 /// Whether a capture lets what is under it show anywhere.
 #[derive(Clone, Copy)]
 pub(super) enum Capture {
@@ -259,11 +315,80 @@ pub(super) fn image_card(
 
 #[cfg(test)]
 mod tests {
-    use flickmark_core::RectF;
-    use gpui::size;
+    use flickmark_core::{RectF, RgbaImage};
+    use gpui::{Size, size};
 
     use super::*;
     use crate::placement::Placement;
+
+    /// The device pixels of `bounds` at `scale_factor`, as left, top, right, bottom, failing
+    /// where an edge is not on one.
+    fn device(bounds: Bounds<Pixels>, scale_factor: f32) -> [i64; 4] {
+        [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(|edge| {
+            let at = f32::from(edge) * scale_factor;
+            assert!(
+                (at - at.round()).abs() < 1e-3,
+                "{bounds:?} has an edge off a device pixel"
+            );
+            #[expect(clippy::cast_possible_truncation, reason = "a window edge is small")]
+            let whole = at.round() as i64;
+            whole
+        })
+    }
+
+    #[test]
+    fn the_backdrop_strips_tile_the_window_on_whole_device_pixels_and_stop_under_the_image() {
+        let image = RgbaImage::new(400, 300, vec![255; 400 * 300 * 4]).unwrap();
+        let room: Size<Pixels> = size(px(700.0), px(500.0));
+        let canvas = Bounds::new(point(CARD_INSET, CAPTION_ROW), room);
+        let window = Bounds::new(point(px(0.0), px(0.0)), size(px(724.0), px(560.0)));
+        let cropped = RectF {
+            x: 31.3,
+            y: 17.7,
+            width: 250.2,
+            height: 140.9,
+        };
+        let whole = RectF {
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 300.0,
+        };
+        let views = [
+            ("cropped", cropped, point(px(41.3), px(23.9)), 1.37),
+            (
+                "zoomed past the canvas",
+                whole,
+                point(px(-333.7), px(-91.3)),
+                3.1,
+            ),
+        ];
+        for scale_factor in [1.0, 1.25, 1.5, 1.75] {
+            for (view, shown, corner, scale) in views {
+                let placement = Placement { corner, scale };
+                let fit = Fit::new(canvas, &image, shown, placement, scale_factor);
+                let hole = under_the_image(&fit, canvas, scale_factor);
+                let image = fit.bounds(fit.shown).intersect(&canvas);
+                let rim = px(1.0 / scale_factor - 1e-3);
+                assert!(
+                    hole.left() - rim >= image.left()
+                        && hole.top() - rim >= image.top()
+                        && hole.right() + rim <= image.right()
+                        && hole.bottom() + rim <= image.bottom(),
+                    "{view} at {scale_factor}: the hole reaches within a device pixel of the image's edge"
+                );
+                let [left, top, right, bottom] = device(hole, scale_factor);
+                let mut covered = (right - left) * (bottom - top);
+                for strip in strips_round(window, hole) {
+                    let [left, top, right, bottom] = device(strip, scale_factor);
+                    assert!(right >= left && bottom >= top, "{view} at {scale_factor}");
+                    covered += (right - left) * (bottom - top);
+                }
+                let [.., right, bottom] = device(window, scale_factor);
+                assert_eq!(covered, right * bottom, "{view} at {scale_factor}");
+            }
+        }
+    }
 
     #[test]
     fn the_card_backs_only_the_image_from_the_device_pixel_it_starts_on() {
