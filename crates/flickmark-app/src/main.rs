@@ -223,7 +223,10 @@ fn started(
     for (request, hotkey, registered) in session.tray.borrow().hotkeys() {
         session.log_line("hotkey", |_| match registered {
             Ok(()) => format!("{request:?} {hotkey} registered"),
-            Err(error) => format!("{request:?} {hotkey} not_registered {error}"),
+            Err(error) => failure_line(
+                &format!("{request:?} {hotkey} not_registered {error}"),
+                error,
+            ),
         });
     }
     let text = start_warnings(session.tray.borrow().hotkeys(), earlier);
@@ -334,7 +337,7 @@ fn start_warnings<'a>(
         Err(flickmark_win::Error::HotkeyTaken) => Some(format!(
             "{hotkey} is taken by another program, so it does not capture. Choose another in flickmark.toml."
         )),
-        Err(error) => Some(format!("{hotkey} could not be registered: {error}.")),
+        Err(_) => Some(format!("{hotkey} could not be registered. Restart Flickmark.")),
     });
     earlier
         .into_iter()
@@ -733,7 +736,7 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "{held} is taken by another program, so it does not capture. Choose another in flickmark.toml. {refused} could not be registered: {other}."
+                "{held} is taken by another program, so it does not capture. Choose another in flickmark.toml. {refused} could not be registered. Restart Flickmark."
             )
         );
     }
