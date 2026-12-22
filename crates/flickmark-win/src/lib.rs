@@ -139,6 +139,25 @@ pub(crate) fn text_before_nul(buffer: &[u16]) -> String {
     String::from_utf16_lossy(&buffer[..end])
 }
 
+/// Whether a hotkey registration took the key: `false` when another registration already holds
+/// it, which costs that key and nothing else.
+///
+/// # Errors
+///
+/// [`Error::KeyRefused`] for any other refusal.
+pub(crate) fn key_taken(registered: windows::core::Result<()>) -> Result<bool, Error> {
+    match registered {
+        Ok(()) => Ok(true),
+        Err(error)
+            if error.code()
+                == windows::Win32::Foundation::ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult() =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(Error::KeyRefused(error)),
+    }
+}
+
 /// The size of the Win32 struct `T`, as its `cbSize` field takes it.
 pub(crate) fn struct_size<T>() -> u32 {
     u32::try_from(size_of::<T>()).expect("a Win32 struct is smaller than 4 GiB")
@@ -159,6 +178,8 @@ pub enum Error {
     MonitorTooSmall,
     #[error("another program has taken the hotkey")]
     HotkeyTaken(#[source] windows::core::Error),
+    #[error("Windows refused a key for a reason other than another program holding it")]
+    KeyRefused(#[source] windows::core::Error),
     #[error("Windows refused to copy the screen")]
     Capture(#[source] windows::core::Error),
     #[error("a monitor's capture has an impossible size")]

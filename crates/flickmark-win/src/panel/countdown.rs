@@ -73,12 +73,16 @@ impl Countdown {
         register_class()?;
         let monitor = monitor_under_pointer().map_err(Error::Monitor)?;
         let window = open_window(monitor, timer, Box::new(on_event))?;
-        // SAFETY: `window` was created above on this thread. Only Esc held by another program
-        // fails RegisterHotKey here, and unavailable_shortcuts reports it.
-        let escapable =
-            unsafe { RegisterHotKey(Some(window), ESCAPE, MOD_NOREPEAT, u32::from(VK_ESCAPE.0)) }
-                .is_ok();
-        Ok(Self { window, escapable })
+        // Built first, so a refused Esc drops it and its window.
+        let mut countdown = Self {
+            window,
+            escapable: false,
+        };
+        // SAFETY: `window` was created above on this thread; a refusal is returned.
+        countdown.escapable = crate::key_taken(unsafe {
+            RegisterHotKey(Some(window), ESCAPE, MOD_NOREPEAT, u32::from(VK_ESCAPE.0))
+        })?;
+        Ok(countdown)
     }
 
     /// The shortcuts that do nothing while it counts because another program holds them: Esc,

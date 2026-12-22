@@ -302,7 +302,7 @@ impl Shared {
             .ok_or(Error::NoCaptures)?;
         free_keys(first);
         let done = modal();
-        *self.unavailable.borrow_mut() = take_keys(first);
+        *self.unavailable.borrow_mut() = take_keys(first)?;
         done
     }
 
@@ -382,8 +382,9 @@ impl Overlay {
     ///
     /// [`Error::Window`] if a window or its Direct2D surface cannot be made;
     /// [`Error::Monitor`] if the pointer's position or its monitor's DPI cannot be read;
-    /// [`Error::NoCaptures`] if `captures` is empty. A key another program holds does not stop
-    /// it opening: see [`Overlay::unavailable_shortcuts`].
+    /// [`Error::NoCaptures`] if `captures` is empty; [`Error::KeyRefused`] if Windows refuses a
+    /// key for a reason other than another program holding it. A key another program holds
+    /// does not stop it opening: see [`Overlay::unavailable_shortcuts`].
     pub fn show(
         captures: &Rc<Vec<MonitorImage>>,
         Opening {
@@ -447,7 +448,7 @@ impl Overlay {
             shared.windows.borrow_mut().push(window);
         }
         let first = *overlay.windows.first().ok_or(Error::NoCaptures)?;
-        *shared.unavailable.borrow_mut() = take_keys(first);
+        *shared.unavailable.borrow_mut() = take_keys(first)?;
         overlay.stages.mark("keys");
         for &window in &overlay.windows {
             // SAFETY: `window` was created above.
@@ -496,7 +497,8 @@ impl Overlay {
     ///
     /// # Errors
     ///
-    /// [`Error::Window`] if the dialog cannot show.
+    /// [`Error::Window`] if the dialog cannot show; [`Error::KeyRefused`] if Windows refuses a
+    /// key taken back after it for a reason other than another program holding it.
     pub fn choose_folder(&self) -> Result<Option<PathBuf>, Error> {
         let owner = self
             .shared

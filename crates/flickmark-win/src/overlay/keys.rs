@@ -1,5 +1,7 @@
 use flickmark_core::{TabDirection, ToolbarControl};
 use windows::Win32::Foundation::HWND;
+
+use crate::{Error, key_taken};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey,
     VIRTUAL_KEY, VK_C, VK_DOWN, VK_E, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_S, VK_SPACE,
@@ -65,15 +67,18 @@ pub(super) const KEYS: [(HOT_KEY_MODIFIERS, VIRTUAL_KEY, Key); 20] = [
 /// Holds each overlay key as a hotkey of `first`, skipping one another program holds, and
 /// returns the shortcuts of every action left with no key at all, each as its keys joined by
 /// " or ", for the user to be told. An action that keeps one of its keys still works.
-pub(super) fn take_keys(first: HWND) -> Vec<String> {
+///
+/// # Errors
+///
+/// [`Error::KeyRefused`] if Windows refuses a key for any other reason.
+pub(super) fn take_keys(first: HWND) -> Result<Vec<String>, Error> {
     let held: Vec<bool> = (0..)
         .zip(KEYS)
         .map(|(id, (modifiers, key, _))| {
-            // SAFETY: `first` is an overlay window of this thread. Only a key another program
-            // holds fails RegisterHotKey here, and the caller tells the user which.
-            unsafe { RegisterHotKey(Some(first), id, modifiers, u32::from(key.0)) }.is_ok()
+            // SAFETY: `first` is an overlay window of this thread; a refusal is returned.
+            key_taken(unsafe { RegisterHotKey(Some(first), id, modifiers, u32::from(key.0)) })
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     let mut lost = Vec::new();
     for (index, (_, _, action)) in KEYS.iter().enumerate() {
         let same: Vec<usize> = (0..KEYS.len())
@@ -87,7 +92,7 @@ pub(super) fn take_keys(first: HWND) -> Vec<String> {
             lost.push(names.join(" or "));
         }
     }
-    lost
+    Ok(lost)
 }
 
 /// The key as a person names it, such as `Ctrl+Shift+S`.
@@ -120,5 +125,38 @@ pub(super) fn free_keys(first: HWND) {
     for (id, _) in (0..).zip(KEYS) {
         // SAFETY: unregistering an id this window may not hold only returns an error.
         let _ = unsafe { UnregisterHotKey(Some(first), id) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Foundation::ERROR_INVALID_WINDOW_HANDLE;
+
+    use super::*;
+
+    #[test]
+    fn every_overlay_key_has_its_own_name() {
+        let mut names: Vec<String> = KEYS
+            .iter()
+            .map(|&(modifiers, key, _)| name(modifiers, key))
+            .collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(
+            names.len(),
+            KEYS.len(),
+            "two overlay keys share a name: {names:?}"
+        );
+    }
+
+    #[test]
+    fn a_key_windows_refuses_for_another_reason_is_an_error_not_a_held_key() {
+        // No window has this handle, so Windows refuses every key for that, not because
+        // another program holds it.
+        let refused = take_keys(HWND(std::ptr::without_provenance_mut(0x7FFF_FFF0)));
+        let Err(Error::KeyRefused(error)) = refused else {
+            panic!("a key refused for no window was taken as held: {refused:?}");
+        };
+        assert_eq!(error.code(), ERROR_INVALID_WINDOW_HANDLE.to_hresult());
     }
 }
