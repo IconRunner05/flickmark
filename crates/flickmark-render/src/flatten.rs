@@ -233,6 +233,16 @@ impl Covered {
         }
     }
 
+    /// The move from the image onto the covered pixels, for paths built where the export
+    /// builds them.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "an image side is far below 2^24, where f32 stops being exact"
+    )]
+    pub(crate) fn at(&self) -> Transform {
+        Transform::from_translate(-(self.left as f32), -(self.top as f32))
+    }
+
     /// The covered pixels as drawn, back at their place on the image.
     ///
     /// # Errors
