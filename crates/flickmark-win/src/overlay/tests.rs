@@ -13,8 +13,8 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VIRTUAL_KEY, VK_C, VK_E,
-    VK_ESCAPE, VK_RETURN, VK_S, VK_TAB,
+    HOT_KEY_MODIFIERS, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey,
+    VIRTUAL_KEY, VK_C, VK_E, VK_ESCAPE, VK_RETURN, VK_S, VK_TAB, VK_W,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, EnumThreadWindows, IsWindow, MSG, PM_REMOVE, PeekMessageW, PostMessageW,
@@ -876,14 +876,13 @@ fn the_toolbar_keys_are_free_again_after_esc() {
     }
 }
 
-#[test]
-fn an_overlay_that_cannot_take_its_keys_frees_the_ones_it_took() {
+/// Opens an overlay while this thread holds `key` with `modifiers`, as another program
+/// would, and returns the shortcuts it says do nothing, and whether it holds Esc.
+fn opened_while_held(modifiers: HOT_KEY_MODIFIERS, key: VIRTUAL_KEY) -> (Vec<String>, bool) {
     const TAKEN: i32 = 0xBFFE;
-    let _screen = screen();
-    let (modifiers, last, _) = KEYS[KEYS.len() - 1];
     // SAFETY: a thread hotkey needs no window; it is released below.
-    unsafe { RegisterHotKey(None, TAKEN, modifiers, u32::from(last.0)) }
-        .expect("no other program holds the overlay's last key");
+    unsafe { RegisterHotKey(None, TAKEN, modifiers, u32::from(key.0)) }
+        .expect("no other program holds the key");
     let shown = Overlay::show(
         &Rc::new(vec![monitor()]),
         Opening::default(),
@@ -892,16 +891,30 @@ fn an_overlay_that_cannot_take_its_keys_frees_the_ones_it_took() {
     );
     // SAFETY: TAKEN was registered above on this thread.
     unsafe { UnregisterHotKey(None, TAKEN) }.expect("the taken key was registered");
-    assert!(
-        matches!(shown, Err(Error::HotkeyTaken(_))),
-        "the overlay reports the taken key"
+    let overlay = shown.expect("the overlay opens with a key held elsewhere");
+    let escape_held = held(MOD_NOREPEAT, VK_ESCAPE);
+    (overlay.unavailable_shortcuts(), escape_held)
+}
+
+#[test]
+fn an_overlay_opens_with_a_key_held_elsewhere_and_names_the_shortcut_left_with_no_key() {
+    let _screen = screen();
+    assert_eq!(
+        opened_while_held(MOD_NOREPEAT, VK_W),
+        (vec!["W".to_owned()], true),
+        "W alone switches modes, and Esc still works"
     );
-    for (modifiers, key, _) in KEYS {
-        assert!(
-            !held(modifiers, key),
-            "{key:?} is still held after the failed open"
-        );
-    }
+}
+
+#[test]
+fn a_held_alias_leaves_its_action_working_and_names_nothing() {
+    let _screen = screen();
+    let control_shift = HOT_KEY_MODIFIERS(MOD_NOREPEAT.0 | MOD_CONTROL.0 | MOD_SHIFT.0);
+    assert_eq!(
+        opened_while_held(control_shift, VK_S),
+        (Vec::new(), true),
+        "Shift+S still saves as"
+    );
 }
 
 /// The dpi job sets the runner's 1920x1080 display to each scale and names its dpi

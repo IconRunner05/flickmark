@@ -52,6 +52,8 @@ pub enum CountdownEvent {
 /// is left out of every capture.
 pub struct Countdown {
     window: HWND,
+    /// Whether Esc cancels it: false while another program holds Esc as a hotkey.
+    escapable: bool,
 }
 
 impl Countdown {
@@ -62,8 +64,8 @@ impl Countdown {
     ///
     /// [`Error::Window`] if the window or its Direct2D surface cannot be made;
     /// [`Error::Monitor`] if the pointer's monitor or its DPI cannot be read;
-    /// [`Error::MonitorTooSmall`] if that monitor cannot hold it; [`Error::HotkeyTaken`] if
-    /// another program holds Esc.
+    /// [`Error::MonitorTooSmall`] if that monitor cannot hold it. Esc held by another program
+    /// does not stop it: see [`Countdown::unavailable_shortcuts`].
     pub fn start(
         timer: Timer,
         on_event: impl FnMut(CountdownEvent) + 'static,
@@ -71,7 +73,23 @@ impl Countdown {
         register_class()?;
         let monitor = monitor_under_pointer().map_err(Error::Monitor)?;
         let window = open_window(monitor, timer, Box::new(on_event))?;
-        Ok(Self { window })
+        // SAFETY: `window` was created above on this thread. Only Esc held by another program
+        // fails RegisterHotKey here, and unavailable_shortcuts reports it.
+        let escapable =
+            unsafe { RegisterHotKey(Some(window), ESCAPE, MOD_NOREPEAT, u32::from(VK_ESCAPE.0)) }
+                .is_ok();
+        Ok(Self { window, escapable })
+    }
+
+    /// The shortcuts that do nothing while it counts because another program holds them: Esc,
+    /// or none. A click still cancels it.
+    #[must_use]
+    pub fn unavailable_shortcuts(&self) -> Vec<String> {
+        if self.escapable {
+            Vec::new()
+        } else {
+            vec!["Esc".to_owned()]
+        }
     }
 }
 
@@ -238,9 +256,7 @@ fn open_window(monitor: RECT, timer: Timer, listener: Listener) -> Result<HWND, 
             // countdown is left out of every capture, and holds Esc only while it counts.
             unsafe {
                 window_state::attach(window, Rc::new(surface));
-                SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE).map_err(Error::Window)?;
-                RegisterHotKey(Some(window), ESCAPE, MOD_NOREPEAT, u32::from(VK_ESCAPE.0))
-                    .map_err(Error::HotkeyTaken)
+                SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE).map_err(Error::Window)
             }
         });
     if let Err(error) = made {
@@ -420,6 +436,20 @@ mod tests {
         );
         pump(Duration::from_millis(100));
         assert_eq!(*heard.borrow(), ["elapsed"]);
+    }
+
+    #[test]
+    fn a_countdown_starts_with_esc_held_elsewhere_and_says_esc_does_nothing() {
+        const TAKEN: i32 = 0xBFFE;
+        let _screen = screen();
+        // SAFETY: a thread hotkey needs no window; it is released below.
+        unsafe { RegisterHotKey(None, TAKEN, MOD_NOREPEAT, u32::from(VK_ESCAPE.0)) }
+            .expect("no other program holds Esc");
+        let (countdown, _) = started(Timer::Three);
+        // SAFETY: TAKEN was registered above on this thread.
+        unsafe { UnregisterHotKey(None, TAKEN) }.expect("Esc was registered");
+        assert_eq!(countdown.unavailable_shortcuts(), ["Esc"]);
+        assert!(visible(&countdown), "the countdown shows");
     }
 
     // Both copies are taken with the countdown up and nothing else changing, so the screen

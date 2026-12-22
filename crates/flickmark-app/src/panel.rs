@@ -114,7 +114,14 @@ fn wait(
         );
     });
     match counted {
-        Ok(counted) => *session.countdown.borrow_mut() = Some(counted),
+        Ok(counted) => {
+            session.tell_unavailable(
+                counted.unavailable_shortcuts(),
+                "countdown",
+                "Click the countdown to cancel it.",
+            );
+            *session.countdown.borrow_mut() = Some(counted);
+        }
         Err(error) => session.warn(Warning::Failed("The countdown could not start", &error)),
     }
 }

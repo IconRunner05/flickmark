@@ -20,7 +20,7 @@ use windows::core::BOOL;
 use super::pump_messages;
 use crate::Error;
 use crate::capture::{Method, capture_all};
-use crate::overlay::{Opening, Overlay, OverlayEvent, taken_by_others};
+use crate::overlay::{Opening, Overlay, OverlayEvent};
 
 /// How long the overlay is repainted after the device is lost, for the reset to finish and the
 /// overlay's next paints to be seen.
@@ -34,8 +34,6 @@ pub enum DeviceLossError {
     NotCaptured(Error),
     #[error("the overlay could not open: {}", with_causes(.0))]
     NotOpened(Error),
-    #[error("another program holds these overlay keys (modifiers+vk): {}", .0.join(", "))]
-    KeysTaken(Vec<String>),
     #[error("the field test's own Direct3D device could not be made")]
     NoWitness(#[source] windows::core::Error),
     #[error("no device reset came within {0:?}")]
@@ -67,10 +65,7 @@ pub fn overlay_draws_on_after_a_device_reset(wait: Duration) -> Result<Duration,
             }
         },
     )
-    .map_err(|error| match error {
-        Error::HotkeyTaken(_) => DeviceLossError::KeysTaken(taken_by_others()),
-        other => DeviceLossError::NotOpened(other),
-    })?;
+    .map_err(DeviceLossError::NotOpened)?;
     eprintln!("overlay open; reset the graphics device now");
     let repaint = || {
         repaint_this_threads_windows();

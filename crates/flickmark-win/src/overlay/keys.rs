@@ -6,8 +6,6 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_TAB, VK_UP, VK_W,
 };
 
-use crate::Error;
-
 const SHIFT_NUDGE: i32 = 10;
 
 /// A key the overlay holds as a hotkey while it is up.
@@ -64,14 +62,58 @@ pub(super) const KEYS: [(HOT_KEY_MODIFIERS, VIRTUAL_KEY, Key); 20] = [
     (MOD_SHIFT, VK_DOWN, Key::Nudge(0, SHIFT_NUDGE)),
 ];
 
-/// Holds every overlay key as a hotkey of `first`.
-pub(super) fn take_keys(first: HWND) -> Result<(), Error> {
-    for (id, (modifiers, key, _)) in (0..).zip(KEYS) {
-        // SAFETY: `first` is an overlay window of this thread.
-        unsafe { RegisterHotKey(Some(first), id, modifiers, u32::from(key.0)) }
-            .map_err(Error::HotkeyTaken)?;
+/// Holds each overlay key as a hotkey of `first`, skipping one another program holds, and
+/// returns the shortcuts of every action left with no key at all, each as its keys joined by
+/// " or ", for the user to be told. An action that keeps one of its keys still works.
+pub(super) fn take_keys(first: HWND) -> Vec<String> {
+    let held: Vec<bool> = (0..)
+        .zip(KEYS)
+        .map(|(id, (modifiers, key, _))| {
+            // SAFETY: `first` is an overlay window of this thread. Only a key another program
+            // holds fails RegisterHotKey here, and the caller tells the user which.
+            unsafe { RegisterHotKey(Some(first), id, modifiers, u32::from(key.0)) }.is_ok()
+        })
+        .collect();
+    let mut lost = Vec::new();
+    for (index, (_, _, action)) in KEYS.iter().enumerate() {
+        let same: Vec<usize> = (0..KEYS.len())
+            .filter(|&other| KEYS[other].2 == *action)
+            .collect();
+        if same[0] == index && same.iter().all(|&other| !held[other]) {
+            let names: Vec<String> = same
+                .iter()
+                .map(|&other| name(KEYS[other].0, KEYS[other].1))
+                .collect();
+            lost.push(names.join(" or "));
+        }
     }
-    Ok(())
+    lost
+}
+
+/// The key as a person names it, such as `Ctrl+Shift+S`.
+fn name(modifiers: HOT_KEY_MODIFIERS, key: VIRTUAL_KEY) -> String {
+    let mut name = String::new();
+    if modifiers.0 & MOD_CONTROL.0 != 0 {
+        name += "Ctrl+";
+    }
+    if modifiers.0 & MOD_SHIFT.0 != 0 {
+        name += "Shift+";
+    }
+    name + match key {
+        VK_ESCAPE => "Esc",
+        VK_RETURN => "Enter",
+        VK_SPACE => "Space",
+        VK_TAB => "Tab",
+        VK_LEFT => "Left",
+        VK_RIGHT => "Right",
+        VK_UP => "Up",
+        VK_DOWN => "Down",
+        VK_C => "C",
+        VK_E => "E",
+        VK_S => "S",
+        VK_W => "W",
+        _ => unreachable!("every key in KEYS has a name here"),
+    }
 }
 
 pub(super) fn free_keys(first: HWND) {
@@ -79,24 +121,4 @@ pub(super) fn free_keys(first: HWND) {
         // SAFETY: unregistering an id this window may not hold only returns an error.
         let _ = unsafe { UnregisterHotKey(Some(first), id) };
     }
-}
-
-/// Each overlay key that another registration holds, as `modifiers+vk`, both in hex: a thread
-/// hotkey for it is refused.
-#[cfg(feature = "field-test")]
-pub(crate) fn taken_by_others() -> Vec<String> {
-    const PROBE: i32 = 0xBFFE;
-    KEYS.iter()
-        .filter(|(modifiers, key, _)| {
-            // SAFETY: a thread hotkey needs no window; a granted one is released at once.
-            unsafe {
-                if RegisterHotKey(None, PROBE, *modifiers, u32::from(key.0)).is_err() {
-                    return true;
-                }
-                UnregisterHotKey(None, PROBE).expect("the probe hotkey was just registered");
-            }
-            false
-        })
-        .map(|(modifiers, key, _)| format!("{:#x}+{:#04x}", modifiers.0 & !MOD_NOREPEAT.0, key.0))
-        .collect()
 }

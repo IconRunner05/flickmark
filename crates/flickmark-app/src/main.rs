@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
@@ -353,6 +354,8 @@ struct Session {
     devices: RefCell<Devices>,
     /// Copies and saves made ready on a worker, landed here in the order they were asked for.
     landings: delivery::Landings,
+    /// Shortcuts the user has been told another program holds, so each is said once a run.
+    shortcuts_told: RefCell<BTreeSet<String>>,
     /// Open only under `--log`. Shared with the tray's callback, which can outlive the
     /// session by a request as Flickmark quits.
     log: Rc<RefCell<Option<Log>>>,
@@ -368,6 +371,7 @@ impl Session {
             panel: RefCell::new(None),
             countdown: RefCell::new(None),
             capture_panel: Cell::new(CapturePanel::default()),
+            shortcuts_told: RefCell::new(BTreeSet::new()),
             thumbnail: RefCell::new(None),
             thumbnails_shown: Cell::new(0),
             last_selection: Cell::new(None),
@@ -451,6 +455,28 @@ impl Session {
     /// its fixed words and `error`'s OS code only.
     fn log_failure(&self, kind: &str, event: &'static str, error: &(dyn Error + 'static)) {
         self.log_line(kind, |_| failure_line(event, error));
+    }
+
+    /// Tells the user, once a run for each, of `shortcuts` that do nothing in `place` because
+    /// another program holds them, and what to do instead.
+    fn tell_unavailable(&self, shortcuts: Vec<String>, place: &str, instead: &str) {
+        let new: Vec<String> = shortcuts
+            .into_iter()
+            .filter(|shortcut| self.shortcuts_told.borrow_mut().insert(shortcut.clone()))
+            .collect();
+        let (verb, pronoun) = match new.as_slice() {
+            [] => return,
+            [_] => ("is", "it does"),
+            _ => ("are", "they do"),
+        };
+        let text = format!(
+            "{} {verb} held by another program, so {pronoun} nothing in the {place}. {instead}",
+            new.join(", ")
+        );
+        self.warn(Warning::Said {
+            kind: "shortcuts_held",
+            text: &text,
+        });
     }
 
     /// Shows `warning` from the tray icon and logs it under `--log`. The release exe has no
@@ -718,6 +744,33 @@ mod tests {
             .lines()
             .filter_map(|line| line.split_once(' ').map(|(_, event)| event.to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn a_held_shortcut_is_told_once_a_run_and_a_newly_held_one_is_told_too() {
+        let (session, folder) = logging_session("held");
+        let held = |shortcuts: &[&str]| {
+            session.tell_unavailable(
+                shortcuts
+                    .iter()
+                    .map(|&shortcut| shortcut.to_owned())
+                    .collect(),
+                "capture overlay",
+                "Use the toolbar instead.",
+            );
+        };
+        held(&["W"]);
+        held(&["W"]);
+        held(&["W", "Esc"]);
+        held(&[]);
+        let told = events_logged(session, &folder);
+        assert_eq!(
+            told.iter()
+                .filter(|event| event.as_str() == "warn shortcuts_held")
+                .count(),
+            2,
+            "{told:?}"
+        );
     }
 
     #[test]

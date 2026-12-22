@@ -22,8 +22,6 @@ use crate::toolbar::automation::{self, Change, Mirror};
 use crate::toolbar::{self, Layout, options};
 
 mod keys;
-#[cfg(feature = "field-test")]
-pub(crate) use keys::taken_by_others;
 mod picking;
 mod window;
 
@@ -129,6 +127,8 @@ struct Shared {
     palette: Palette,
     /// The Options menu as it stands, read each time it opens.
     options: Box<dyn Fn() -> Vec<OptionsEntry>>,
+    /// The shortcuts of each action another program left with no key, as `take_keys` names them.
+    unavailable: RefCell<Vec<String>>,
 }
 
 impl Shared {
@@ -260,11 +260,8 @@ impl Shared {
             .ok_or(Error::NoCaptures)?;
         free_keys(first);
         let done = modal();
-        match (take_keys(first), done) {
-            (Ok(()), done) => done,
-            (Err(retaken), Ok(_)) => Err(retaken),
-            (Err(_), Err(failed)) => Err(Error::KeysLostAfter(Box::new(failed))),
-        }
+        *self.unavailable.borrow_mut() = take_keys(first);
+        done
     }
 
     /// Cancel always closes; the others need a selection to act on.
@@ -343,8 +340,8 @@ impl Overlay {
     ///
     /// [`Error::Window`] if a window or its Direct2D surface cannot be made;
     /// [`Error::Monitor`] if the pointer's position or its monitor's DPI cannot be read;
-    /// [`Error::NoCaptures`] if `captures` is empty;
-    /// [`Error::HotkeyTaken`] if another program holds one of its keys as a hotkey.
+    /// [`Error::NoCaptures`] if `captures` is empty. A key another program holds does not stop
+    /// it opening: see [`Overlay::unavailable_shortcuts`].
     pub fn show(
         captures: &Rc<Vec<MonitorImage>>,
         Opening {
@@ -389,6 +386,7 @@ impl Overlay {
             mirror: Mirror::new(Toolbar::Overlay, saving_off),
             palette: Palette::current().map_err(Error::Window)?,
             options: Box::new(options),
+            unavailable: RefCell::new(Vec::new()),
         });
         shared.changed();
         stages.mark("shared");
@@ -407,7 +405,7 @@ impl Overlay {
             shared.windows.borrow_mut().push(window);
         }
         let first = *overlay.windows.first().ok_or(Error::NoCaptures)?;
-        take_keys(first)?;
+        *shared.unavailable.borrow_mut() = take_keys(first);
         overlay.stages.mark("keys");
         for &window in &overlay.windows {
             // SAFETY: `window` was created above.
@@ -456,8 +454,7 @@ impl Overlay {
     ///
     /// # Errors
     ///
-    /// [`Error::Window`] if the dialog cannot show; [`Error::HotkeyTaken`] if another program
-    /// took one of the overlay's keys while it showed.
+    /// [`Error::Window`] if the dialog cannot show.
     pub fn choose_folder(&self) -> Result<Option<PathBuf>, Error> {
         let owner = self
             .shared
@@ -467,6 +464,13 @@ impl Overlay {
         let owner = owner.ok_or(Error::NoCaptures)?;
         self.shared
             .without_keys(|| options::choose_folder(owner).map_err(Error::Window))
+    }
+
+    /// The shortcuts that do nothing while this overlay is up because another program holds
+    /// every key of their action, such as `Shift+S or Ctrl+Shift+S`; empty when each works.
+    #[must_use]
+    pub fn unavailable_shortcuts(&self) -> Vec<String> {
+        self.shared.unavailable.borrow().clone()
     }
 }
 

@@ -251,6 +251,7 @@ pub(super) fn capture(
             }
             let opened = opening_line(shown.stages());
             let first_show = shown.stages().first_show();
+            tell_held(session, &shown);
             *session.overlay.borrow_mut() = Some(shown);
             stage("overlay_visible");
             if let Some(first_show) = first_show {
@@ -262,6 +263,15 @@ pub(super) fn capture(
     }
     // The black-share pass runs after the overlay is visible.
     session.log_capture(&copied, &adapters, &outputs, &captures);
+}
+
+/// Tells the user of the overlay shortcuts another program holds, the first time each is held.
+fn tell_held(session: &Session, overlay: &Overlay) {
+    session.tell_unavailable(
+        overlay.unavailable_shortcuts(),
+        "capture overlay",
+        "Use the toolbar instead.",
+    );
 }
 
 /// Each step of opening the overlay and when it ended, in ms from the start of opening.
@@ -289,7 +299,13 @@ fn overlay_listener(
         if let OverlayEvent::Options(item) = event {
             let overlay = finishing.overlay.borrow();
             let folder = || overlay.as_ref().map_or(Ok(None), Overlay::choose_folder);
-            return settings_window::apply_option(&finishing, item, folder);
+            settings_window::apply_option(&finishing, item, folder);
+            // A menu or dialog gave the keys back to Windows for a while, and another program
+            // may have taken one meanwhile.
+            if let Some(overlay) = overlay.as_ref() {
+                tell_held(&finishing, overlay);
+            }
+            return;
         }
         // The editor takes over from the overlay with no fade between them.
         let handoff = matches!(event, OverlayEvent::Edit(_));
