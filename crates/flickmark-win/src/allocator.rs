@@ -21,12 +21,84 @@ static KEPT_IN_DUMPS: AtomicUsize = AtomicUsize::new(0);
 /// out of its reach. A reallocation moves the block through a fresh allocation, so the old copy
 /// is wiped as it is freed.
 ///
-/// The inner allocator is a test seam; `flickmark.exe` uses [`WipingAllocator::SYSTEM`].
-pub struct WipingAllocator<A = System>(A);
+/// The inner allocator is a test seam; `flickmark.exe` uses [`WipingAllocator::system()`].
+pub struct WipingAllocator<A = System> {
+    inner: A,
+    #[cfg(feature = "field-test")]
+    large_allocations: AtomicUsize,
+    /// The sizes of the latest [`SIZES_KEPT`] counted allocations, the nth at `n % SIZES_KEPT`.
+    #[cfg(feature = "field-test")]
+    large_sizes: [AtomicUsize; SIZES_KEPT],
+}
+
+/// How many of the latest counted allocations keep their size.
+#[cfg(feature = "field-test")]
+const SIZES_KEPT: usize = 64;
+
+/// An allocation at least this big is one [`WipingAllocator::large_allocations`] counts: every
+/// buffer of a capture or an image made from one, and few else.
+#[cfg(feature = "field-test")]
+const COUNTED: usize = 1 << 20;
 
 impl WipingAllocator {
     /// Wiping in front of the system heap.
-    pub const SYSTEM: Self = Self(System);
+    #[must_use]
+    pub const fn system() -> Self {
+        Self::wrapping(System)
+    }
+}
+
+impl<A> WipingAllocator<A> {
+    const fn wrapping(inner: A) -> Self {
+        Self {
+            inner,
+            #[cfg(feature = "field-test")]
+            large_allocations: AtomicUsize::new(0),
+            #[cfg(feature = "field-test")]
+            large_sizes: [const { AtomicUsize::new(0) }; SIZES_KEPT],
+        }
+    }
+
+    /// How many allocations of 1 MiB or more this allocator has made, in a field-test build;
+    /// `None` in `flickmark.exe` as it ships, which counts nothing.
+    #[must_use]
+    pub fn large_allocations(&self) -> Option<usize> {
+        #[cfg(feature = "field-test")]
+        return Some(self.large_allocations.load(Ordering::Relaxed));
+        #[cfg(not(feature = "field-test"))]
+        None
+    }
+
+    /// The size of the allocation [`Self::large_allocations`] counted as its `nth`, from 0,
+    /// while it is among the latest 64; `None` for an older or uncounted one, and in
+    /// `flickmark.exe` as it ships.
+    #[must_use]
+    #[cfg_attr(
+        not(feature = "field-test"),
+        expect(unused_variables, reason = "only a field-test build keeps sizes")
+    )]
+    pub fn large_allocation_size(&self, nth: usize) -> Option<usize> {
+        #[cfg(feature = "field-test")]
+        {
+            let counted = self.large_allocations.load(Ordering::Relaxed);
+            (nth < counted && counted - nth <= SIZES_KEPT)
+                .then(|| self.large_sizes[nth % SIZES_KEPT].load(Ordering::Relaxed))
+        }
+        #[cfg(not(feature = "field-test"))]
+        None
+    }
+
+    #[cfg(feature = "field-test")]
+    fn count(&self, size: usize) {
+        if size >= COUNTED {
+            let nth = self.large_allocations.fetch_add(1, Ordering::Relaxed);
+            self.large_sizes[nth % SIZES_KEPT].store(size, Ordering::Relaxed);
+        }
+    }
+
+    #[cfg(not(feature = "field-test"))]
+    #[expect(clippy::unused_self, reason = "it counts only in a field-test build")]
+    fn count(&self, _: usize) {}
 }
 
 /// How many blocks of [`LEFT_OUT_OF_DUMPS`] or more Windows Error Reporting has refused to
@@ -41,14 +113,16 @@ pub fn large_blocks_kept_in_dumps() -> usize {
 unsafe impl<A: GlobalAlloc> GlobalAlloc for WipingAllocator<A> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: the caller's guarantees for `layout` are passed on as they are.
-        let block = unsafe { self.0.alloc(layout) };
+        let block = unsafe { self.inner.alloc(layout) };
+        self.count(layout.size());
         leave_out_of_dumps(block, layout.size());
         block
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         // SAFETY: as for `alloc`.
-        let block = unsafe { self.0.alloc_zeroed(layout) };
+        let block = unsafe { self.inner.alloc_zeroed(layout) };
+        self.count(layout.size());
         leave_out_of_dumps(block, layout.size());
         block
     }
@@ -61,7 +135,7 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for WipingAllocator<A> {
         unsafe {
             wipe(block, layout.size());
             put_back_in_dumps(block, layout.size());
-            self.0.dealloc(block, layout);
+            self.inner.dealloc(block, layout);
         }
     }
 
@@ -164,7 +238,7 @@ mod tests {
     }
 
     fn counts(allocator: &WipingAllocator<Inspector>) -> (usize, usize) {
-        let inspector = &allocator.0;
+        let inspector = &allocator.inner;
         (
             inspector.freed.load(Ordering::Relaxed),
             inspector.dirty.load(Ordering::Relaxed),
@@ -187,7 +261,7 @@ mod tests {
 
     #[test]
     fn a_block_of_the_threshold_is_left_out_of_dumps_until_it_is_freed_and_a_smaller_one_never() {
-        let allocator = WipingAllocator::SYSTEM;
+        let allocator = WipingAllocator::system();
         let large = Layout::from_size_align(LEFT_OUT_OF_DUMPS, 8).expect("a valid layout");
         let small = Layout::from_size_align(LEFT_OUT_OF_DUMPS - 1, 8).expect("a valid layout");
         // SAFETY: each block is allocated and freed once with its own layout, and only its
@@ -212,9 +286,43 @@ mod tests {
         }
     }
 
+    /// Allocates and frees one block of `size` bytes through `allocator`.
+    fn allocate(allocator: &WipingAllocator<Inspector>, size: usize) {
+        let layout = Layout::from_size_align(size, 8).expect("a valid layout");
+        // SAFETY: the block is allocated and freed once with its own layout.
+        unsafe {
+            let block = allocator.alloc(layout);
+            assert!(!block.is_null(), "the heap gives {size} bytes");
+            allocator.dealloc(block, layout);
+        }
+    }
+
+    #[cfg(feature = "field-test")]
+    #[test]
+    fn a_field_test_build_counts_each_allocation_of_a_mebibyte_or_more() {
+        let allocator = WipingAllocator::wrapping(Inspector::default());
+        allocate(&allocator, 1 << 20);
+        allocate(&allocator, (1 << 20) - 1);
+        allocate(&allocator, 4 << 20);
+        assert_eq!(allocator.large_allocations(), Some(2));
+        assert_eq!(
+            [0, 1, 2].map(|nth| allocator.large_allocation_size(nth)),
+            [Some(1 << 20), Some(4 << 20), None]
+        );
+    }
+
+    #[cfg(not(feature = "field-test"))]
+    #[test]
+    fn a_build_without_the_field_test_counts_nothing() {
+        let allocator = WipingAllocator::wrapping(Inspector::default());
+        allocate(&allocator, 4 << 20);
+        assert_eq!(allocator.large_allocations(), None);
+        assert_eq!(allocator.large_allocation_size(0), None);
+    }
+
     #[test]
     fn a_freed_block_reaches_the_system_heap_as_zeros() {
-        let allocator = WipingAllocator(Inspector::default());
+        let allocator = WipingAllocator::wrapping(Inspector::default());
         for size in [1, 13, 4096, 2 << 20] {
             let layout = Layout::from_size_align(size, 1).expect("a small layout is valid");
             // SAFETY: the layout is nonzero, and the block is written and freed once, in bounds.
@@ -230,7 +338,7 @@ mod tests {
 
     #[test]
     fn a_reallocated_block_keeps_its_bytes_and_its_old_copy_is_wiped() {
-        let allocator = WipingAllocator(Inspector::default());
+        let allocator = WipingAllocator::wrapping(Inspector::default());
         let small = Layout::from_size_align(64, 8).expect("a small layout is valid");
         // SAFETY: the block is written within its 64 bytes, grown once, read within its first
         // 64 bytes, written in full and freed with its grown layout.

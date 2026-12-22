@@ -14,7 +14,7 @@ use flickmark_win::capture::{
 use flickmark_win::overlay::{Opening, Overlay, OverlayEvent, Stages};
 
 use crate::delivery::{Ready, land, prepare};
-use crate::{Session, Warning, failure_line};
+use crate::{ALLOCATOR, Session, Warning, failure_line, large_allocations_since};
 use crate::{settings_window, thumbnail};
 
 /// Runs a job on GPUI's executor after a wait, outside any window procedure.
@@ -471,6 +471,7 @@ fn finish(
     then: Box<dyn FnOnce(Arc<RgbaImage>)>,
 ) {
     let started = Instant::now();
+    let counted = ALLOCATOR.large_allocations();
     let image = match region(captures, selected) {
         Ok(image) => Arc::new(image),
         Err(error) => {
@@ -487,20 +488,22 @@ fn finish(
         offload,
         output,
         document,
-        Box::new(move |delivered, landing_started| match delivered {
-            Ok(Delivered::Copied) => {
-                let on_this_thread = before_worker + landing_started.elapsed();
-                landing.perf(|_| {
-                    format!(
-                        "copy copied_ms={} ui_ms={}",
-                        asked.elapsed().as_millis(),
-                        on_this_thread.as_millis()
-                    )
-                });
-                then(image);
-            }
-            Ok(Delivered::Saved(_)) => then(image),
-            Err(error) => landing.warn(Warning::Refused(&error)),
+        Box::new(move |delivered, landing_started| {
+            let event = match &delivered {
+                Ok(Delivered::Copied) => "copy copied_ms",
+                Ok(Delivered::Saved(_)) => "save saved_ms",
+                Err(error) => return landing.warn(Warning::Refused(error)),
+            };
+            let on_this_thread = before_worker + landing_started.elapsed();
+            landing.perf(|_| {
+                format!(
+                    "{event}={} ui_ms={}{}",
+                    asked.elapsed().as_millis(),
+                    on_this_thread.as_millis(),
+                    large_allocations_since(counted)
+                )
+            });
+            then(image);
         }),
     );
 }

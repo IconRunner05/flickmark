@@ -19,14 +19,14 @@ use flickmark_win::field_test::dpi::{
 use flickmark_win::field_test::freed_memory::freed_blocks_are_wiped;
 use flickmark_win::field_test::{
     copies_while_watched, edit_and_close, edit_and_copy, exit_running_tray, monitors,
-    open_and_cancel_full_screen, open_and_cancel_overlays,
+    open_and_cancel_full_screen, open_and_cancel_overlays, overlay_copies_and_saves,
 };
 use flickmark_win::log::since_start;
 
 use budgets::Machine;
 
 #[global_allocator]
-static ALLOCATOR: WipingAllocator = WipingAllocator::SYSTEM;
+static ALLOCATOR: WipingAllocator = WipingAllocator::system();
 
 const BENCH_REDRAWS: NonZeroU32 = NonZeroU32::new(600).expect("600 is not zero");
 /// How long Flickmark may take to close its tray window after Exit.
@@ -75,6 +75,9 @@ fn main() {
         [_, flag, times, log] if flag == "--editor-copies" => {
             std::process::exit(editor_copies(times, log))
         }
+        [_, flag, times, log] if flag == "--overlay-copies-and-saves" => {
+            std::process::exit(overlay_copies_saves(times, log))
+        }
         [_, flag, width, height, step, dpi] if flag == "--set-scale" => {
             let (Ok(width), Ok(height), Ok(step), Ok(dpi)) =
                 (width.parse(), height.parse(), step.parse(), dpi.parse())
@@ -115,7 +118,8 @@ fn main() {
                  [--copy COPY_OUTPUT] [--bench REPORT] \
                  | --set-scale WIDTH HEIGHT STEP DPI | --copy-at-scale WIDTH HEIGHT DPI LOG \
                  | --monitors COUNT | --set-monitor-scale DEVICE DPI \
-                 | --copies-while-watched COUNT LOG | --editor-copies COUNT LOG | --freed-memory \
+                 | --copies-while-watched COUNT LOG | --editor-copies COUNT LOG \
+                 | --overlay-copies-and-saves COUNT LOG | --freed-memory \
                  | --device-loss SECONDS"
             );
             std::process::exit(2);
@@ -225,6 +229,38 @@ fn freed_memory() -> i32 {
     }
 }
 
+/// `--overlay-copies-and-saves TIMES LOG`: once the exe's tray is ready, copies and then saves a
+/// full-screen capture from the overlay TIMES times each, for the exe's `copy` and `save` lines.
+fn overlay_copies_saves(times: &str, log: &str) -> i32 {
+    let Ok(times) = times.parse() else {
+        eprintln!("--overlay-copies-and-saves takes a count, not {times:?}");
+        return 2;
+    };
+    let log = Path::new(log);
+    if let Err(error) = wait_for_tray(log) {
+        eprintln!("{error}");
+        return 1;
+    }
+    match overlay_copies_and_saves(
+        times,
+        COPY_TIMEOUT,
+        || perf_lines(log, "overlay", "overlay_visible_ms"),
+        || perf_lines(log, "copy", "copied_ms") + perf_lines(log, "save", "saved_ms"),
+    ) {
+        Ok(delivered) => {
+            println!(
+                "{delivered} of {} overlay copies and saves landed",
+                2 * times
+            );
+            i32::from(delivered < 2 * times)
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            1
+        }
+    }
+}
+
 /// `--editor-copies TIMES LOG`: once the exe's tray is ready, opens the editor on a full-screen
 /// capture and copies from it TIMES times, for the exe's `editor_copy` lines.
 fn editor_copies(times: &str, log: &str) -> i32 {
@@ -237,11 +273,14 @@ fn editor_copies(times: &str, log: &str) -> i32 {
         eprintln!("{error}");
         return 1;
     }
+    // An earlier step in the same run may have shown overlays and editors already.
+    let overlays = perf_lines(log, "overlay", "overlay_visible_ms");
+    let editors = perf_lines(log, "editor_open", "first_frame_ms");
     match edit_and_copy(
         times,
         COPY_TIMEOUT,
-        || perf_lines(log, "overlay", "overlay_visible_ms") > 0,
-        || perf_lines(log, "editor_open", "first_frame_ms") > 0,
+        || perf_lines(log, "overlay", "overlay_visible_ms") > overlays,
+        || perf_lines(log, "editor_open", "first_frame_ms") > editors,
         || perf_lines(log, "editor_copy", "copied_ms"),
     ) {
         Ok(copied) => {

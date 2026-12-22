@@ -8,7 +8,7 @@ use flickmark_win::capture::{RECT, monitor_of};
 
 use crate::capture::{Offload, deliver_on_worker};
 use crate::delivery::{save_as_start, save_to};
-use crate::{Session, Warning, offloader, to_front};
+use crate::{ALLOCATOR, Session, Warning, large_allocations_since, offloader, to_front};
 
 /// Opens `image`, captured from `from`, in the editor on that monitor, or says in
 /// the tray why it could not. A monitor Windows cannot describe leaves the primary display.
@@ -69,6 +69,7 @@ fn editor_deliver(
     let session = Rc::clone(session);
     move |output, document, landed| {
         let asked = Instant::now();
+        let counted = ALLOCATOR.large_allocations();
         let timing = Rc::clone(&session);
         let document = document.clone();
         // Time this thread spends on the delivery, set against `asked` in the copy line.
@@ -83,9 +84,10 @@ fn editor_deliver(
                     let on_this_thread = before_worker + landing_started.elapsed();
                     timing.perf(|_| {
                         format!(
-                            "editor_copy copied_ms={} ui_ms={}",
+                            "editor_copy copied_ms={} ui_ms={}{}",
                             asked.elapsed().as_millis(),
-                            on_this_thread.as_millis()
+                            on_this_thread.as_millis(),
+                            large_allocations_since(counted)
                         )
                     });
                 }
@@ -121,11 +123,13 @@ fn editor_save_to(
 fn editor_first_frame(session: &Rc<Session>) -> impl FnOnce(Instant) + 'static {
     let session = Rc::clone(session);
     let opened = Instant::now();
+    let counted = ALLOCATOR.large_allocations();
     move |shown| {
         session.perf(|_| {
             format!(
-                "editor_open first_frame_ms={}",
-                (shown - opened).as_millis()
+                "editor_open first_frame_ms={}{}",
+                (shown - opened).as_millis(),
+                large_allocations_since(counted)
             )
         });
     }

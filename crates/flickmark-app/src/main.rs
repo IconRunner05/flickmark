@@ -50,7 +50,28 @@ use settings_window::{open_settings, remember_looks};
 use spelling::use_spelling;
 
 #[global_allocator]
-static ALLOCATOR: WipingAllocator = WipingAllocator::SYSTEM;
+static ALLOCATOR: WipingAllocator = WipingAllocator::system();
+
+/// ` large_allocations=N large_sizes=A+B+...`, the allocations of 1 MiB or more [`ALLOCATOR`]
+/// made since it counted `before` and their sizes in bytes, for a copy's or save's line; empty
+/// in a build that does not count them.
+fn large_allocations_since(before: Option<usize>) -> String {
+    let (Some(before), Some(now)) = (before, ALLOCATOR.large_allocations()) else {
+        return String::new();
+    };
+    let sizes: Vec<String> = (before..now)
+        .map(|nth| {
+            ALLOCATOR
+                .large_allocation_size(nth)
+                .map_or_else(|| "?".to_owned(), |size| size.to_string())
+        })
+        .collect();
+    format!(
+        " large_allocations={} large_sizes={}",
+        now - before,
+        sizes.join("+")
+    )
+}
 
 fn main() {
     let entered = since_start();

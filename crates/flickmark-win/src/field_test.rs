@@ -29,7 +29,7 @@ use windows::Win32::System::Ole::{CF_DIBV5, CF_UNICODETEXT};
 use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY, VK_C, VK_CONTROL, VK_E, VK_ESCAPE, VK_SHIFT,
+    VIRTUAL_KEY, VK_C, VK_CONTROL, VK_E, VK_ESCAPE, VK_S, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, FindWindowW, GetForegroundWindow, IsWindow, MSG, MsgWaitForMultipleObjects,
@@ -596,6 +596,41 @@ pub fn edit_and_copy(
     }
     close_editor()?;
     Ok(delivered)
+}
+
+/// Overlay copies and saves: `times` over, presses [`FULL_SCREEN`] and then C once `shown` has
+/// counted the overlay, then the same with S, each waiting until `delivered` has counted it or
+/// `timeout` has passed. Returns how many of the `2 * times` presses `delivered` counted.
+///
+/// # Errors
+///
+/// [`EditorRunError::KeysRefused`] if Windows refuses a key, and
+/// [`EditorRunError::OverlayNotShown`] if an overlay is not shown in time.
+pub fn overlay_copies_and_saves(
+    times: u32,
+    timeout: Duration,
+    mut shown: impl FnMut() -> u32,
+    mut delivered: impl FnMut() -> u32,
+) -> Result<u32, EditorRunError> {
+    let mut counted = 0;
+    for _ in 0..times {
+        for (key, name) in [(VK_C, "C"), (VK_S, "S")] {
+            let (overlays, deliveries) = (shown(), delivered());
+            if press(&FULL_SCREEN) != 6 {
+                return Err(EditorRunError::KeysRefused("Ctrl+Shift+7"));
+            }
+            if !within(timeout, || shown() > overlays) {
+                return Err(EditorRunError::OverlayNotShown);
+            }
+            if press(&[key]) != 2 {
+                return Err(EditorRunError::KeysRefused(name));
+            }
+            if within(timeout, || delivered() > deliveries) {
+                counted += 1;
+            }
+        }
+    }
+    Ok(counted)
 }
 
 /// Presses [`FULL_SCREEN`], then E once the overlay is `shown`, and waits until the editor is
