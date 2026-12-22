@@ -514,8 +514,9 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::document::{Fill, RgbaImage, Style, point, rect};
+    use crate::document::{Fill, Style, point, rect};
     use crate::history::History;
+    use crate::image::RgbaImage;
     use crate::text::{Alignment, BoxSize, DEFAULT_TEXT_SIZE, LINE_HEIGHT, TextBlock};
 
     fn box_shape() -> Shape {

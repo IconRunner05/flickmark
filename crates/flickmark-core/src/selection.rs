@@ -515,8 +515,9 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::document::{Color, HighlightStrength, RgbaImage, Style, point, rect};
+    use crate::document::{Color, HighlightStrength, Style, point, rect};
     use crate::history::{Command, History};
+    use crate::image::RgbaImage;
 
     fn document(shapes: Vec<Shape>) -> (History, Vec<ShapeId>) {
         let base = RgbaImage::new(1, 1, vec![0; 4]).unwrap();

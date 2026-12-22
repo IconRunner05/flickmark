@@ -405,7 +405,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::document::{Color, Fill, RgbaImage};
+    use crate::document::{Color, Fill};
+    use crate::image::RgbaImage;
 
     #[test]
     fn each_paste_adds_the_copied_shape_on_top_a_step_further_down_and_right() {

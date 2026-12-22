@@ -160,9 +160,10 @@ mod tests {
     use crate::document::Color;
     use crate::document::{
         Border, BorderWidth, Document, Fill, HighlightStrength, Opacity, PointF, RectF, RedactMode,
-        RedactStrength, RgbaImage, Shape, SpotlightDim,
+        RedactStrength, Shape, SpotlightDim,
     };
     use crate::drag::{Drag, Start};
+    use crate::image::RgbaImage;
     use crate::look::{HIGHLIGHTER_YELLOW, WHITE, takes_border, takes_shadow};
     use crate::strip::Setting;
     use crate::text::{Alignment, DEFAULT_TEXT_SIZE, Horizontal, Vertical};
