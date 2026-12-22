@@ -19,7 +19,7 @@ use windows::core::{Interface, PCWSTR, w};
 
 use super::{Gesture, KEYS, Mode, OverlayEvent, Shared, Stages};
 use crate::Error;
-use crate::capture::{MonitorImage, dpi_scale};
+use crate::capture::dpi_scale;
 use crate::loupe;
 use crate::palette::Palette;
 use crate::render_target::target_and_bitmap;
@@ -52,6 +52,8 @@ struct Surface {
     scale: f32,
     pill: size_pill::Paint,
     loupe: loupe::Paint,
+    /// Where this monitor's capture is in the shared captures.
+    capture_index: usize,
     origin: POINT,
     shared: Rc<Shared>,
 }
@@ -248,7 +250,9 @@ impl Surface {
     /// The loupe shows only while the pointer drags.
     fn draw_loupe(&self) {
         if let Some(gesture) = self.shared.gesture.get() {
-            self.loupe.draw(&self.target, &self.frozen, gesture.pointer);
+            let pixels = self.shared.captures[self.capture_index].frame.pixels();
+            self.loupe
+                .draw(&self.target, &self.frozen, gesture.pointer, pixels);
         }
     }
 
@@ -303,11 +307,12 @@ pub(super) fn register_class() -> Result<(), Error> {
 
 pub(super) fn open_window(
     factory: &ID2D1Factory,
-    capture: &MonitorImage,
+    capture_index: usize,
     shared: &Rc<Shared>,
     hosts_toolbar: bool,
     stages: &mut Stages,
 ) -> Result<HWND, Error> {
+    let capture = &shared.captures[capture_index];
     let bounds = capture.bounds;
     let (width, height) = (capture.frame.width(), capture.frame.height());
     // SAFETY: the class is registered and every string is 'static. The process is
@@ -333,7 +338,7 @@ pub(super) fn open_window(
     match surface(
         factory,
         window,
-        capture,
+        capture_index,
         (width, height),
         shared,
         hosts_toolbar,
@@ -413,12 +418,13 @@ pub(super) fn prewarm(
 fn surface(
     factory: &ID2D1Factory,
     window: HWND,
-    capture: &MonitorImage,
+    capture_index: usize,
     (width, height): (u32, u32),
     shared: &Rc<Shared>,
     hosts_toolbar: bool,
     stages: &mut Stages,
 ) -> windows::core::Result<Surface> {
+    let capture = &shared.captures[capture_index];
     // The frozen frame is drawn in the order Windows copied it, with no pass over it.
     let (target, frozen) = target_and_bitmap(
         factory,
@@ -442,18 +448,13 @@ fn surface(
             None
         };
         let pill = size_pill::Paint::new(&target, capture.bounds, scale, &palette)?;
-        let loupe = loupe::Paint::new(
-            &target,
-            capture.frame.pixels().to_vec(),
-            capture.bounds,
-            scale,
-            &palette,
-        )?;
+        let loupe = loupe::Paint::new(&target, capture.bounds, scale, &palette)?;
         stages.mark("paints");
         Ok(Surface {
             tips: RefCell::new(None),
             pill,
             loupe,
+            capture_index,
             toolbar: RefCell::new(toolbar),
             window,
             monitor: capture.bounds,

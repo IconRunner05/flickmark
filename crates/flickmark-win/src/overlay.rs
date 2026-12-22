@@ -110,6 +110,8 @@ struct Shared {
     mode: Cell<Mode>,
     /// The windows a window capture can pick, topmost first.
     pickable: Vec<Pickable>,
+    /// Every monitor's frozen capture, shared with the app, which keeps them for the copy.
+    captures: Rc<Vec<MonitorImage>>,
     monitors: Vec<Rect>,
     windows: RefCell<Vec<HWND>>,
     /// The window that shows the toolbar and answers UI Automation for it: the one the
@@ -342,7 +344,7 @@ impl Overlay {
     /// [`Error::NoCaptures`] if `captures` is empty;
     /// [`Error::HotkeyTaken`] if another program holds one of its keys as a hotkey.
     pub fn show(
-        captures: &[MonitorImage],
+        captures: &Rc<Vec<MonitorImage>>,
         Opening {
             selected,
             pickable,
@@ -371,6 +373,7 @@ impl Overlay {
             gesture: Cell::new(None),
             mode: Cell::new(Mode::Region { hovered: None }),
             pickable,
+            captures: Rc::clone(captures),
             monitors: captures
                 .iter()
                 .map(|capture| screen_rect(capture.bounds))
@@ -392,15 +395,9 @@ impl Overlay {
             shared: Rc::clone(&shared),
             stages,
         };
-        for capture in captures {
+        for (index, capture) in captures.iter().enumerate() {
             let hosts_toolbar = host.is_some_and(|host| std::ptr::eq(host, capture));
-            let window = open_window(
-                &factory,
-                capture,
-                &shared,
-                hosts_toolbar,
-                &mut overlay.stages,
-            )?;
+            let window = open_window(&factory, index, &shared, hosts_toolbar, &mut overlay.stages)?;
             if hosts_toolbar {
                 shared.toolbar_window.set(Some(window));
             }
@@ -587,9 +584,14 @@ pub(crate) mod tests {
         let _screen = screen();
         let events = Rc::new(RefCell::new(Vec::new()));
         let sink = Rc::clone(&events);
-        let overlay = Overlay::show(&[monitor()], Opening::default(), Vec::new, move |event| {
-            sink.borrow_mut().push(format!("{event:?}"));
-        })
+        let overlay = Overlay::show(
+            &Rc::new(vec![monitor()]),
+            Opening::default(),
+            Vec::new,
+            move |event| {
+                sink.borrow_mut().push(format!("{event:?}"));
+            },
+        )
         .expect("the overlay opens");
         pump(Duration::from_millis(500));
         let points = [(5, 7), (40, 30), (63, 47)];
@@ -636,8 +638,13 @@ pub(crate) mod tests {
     fn closing_fades_the_overlay_only_with_animation_effects_on() {
         let _screen = screen();
         let animations = fade::animations_on().expect("the setting is readable");
-        let overlay = Overlay::show(&[monitor()], Opening::default(), Vec::new, |_| {})
-            .expect("the overlay opens");
+        let overlay = Overlay::show(
+            &Rc::new(vec![monitor()]),
+            Opening::default(),
+            Vec::new,
+            |_| {},
+        )
+        .expect("the overlay opens");
         let closing = Instant::now();
         overlay.close().expect("the overlay fades");
         let closed = closing.elapsed();
@@ -652,8 +659,13 @@ pub(crate) mod tests {
     #[test]
     fn show_returns_with_every_window_painted() {
         let _screen = screen();
-        let overlay = Overlay::show(&[monitor()], Opening::default(), Vec::new, |_| {})
-            .expect("the overlay opens");
+        let overlay = Overlay::show(
+            &Rc::new(vec![monitor()]),
+            Opening::default(),
+            Vec::new,
+            |_| {},
+        )
+        .expect("the overlay opens");
         let pending: Vec<bool> = overlay
             .windows
             .iter()
@@ -674,7 +686,7 @@ pub(crate) mod tests {
         let copied = Rc::new(Cell::new(None));
         let sink = Rc::clone(&copied);
         let overlay = Overlay::show(
-            &[monitor()],
+            &Rc::new(vec![monitor()]),
             Opening {
                 selected: Some(screen),
                 ..Opening::default()
@@ -778,7 +790,7 @@ pub(crate) mod tests {
         let copied = Rc::new(Cell::new(None));
         let sink = Rc::clone(&copied);
         let overlay = Overlay::show(
-            &[monitor(), above_left],
+            &Rc::new(vec![monitor(), above_left]),
             Opening::default(),
             Vec::new,
             move |event| {
@@ -821,7 +833,7 @@ pub(crate) mod tests {
         let copied = Rc::new(Cell::new(None));
         let sink = Rc::clone(&copied);
         let overlay = Overlay::show(
-            &[monitor()],
+            &Rc::new(vec![monitor()]),
             Opening {
                 after_selecting: AfterCapture::Copy,
                 ..Opening::default()
@@ -859,7 +871,7 @@ pub(crate) mod tests {
         let copied = Rc::new(Cell::new(false));
         let sink = Rc::clone(&copied);
         let overlay = Overlay::show(
-            &[monitor()],
+            &Rc::new(vec![monitor()]),
             Opening {
                 pickable: vec![Pickable {
                     frame: screen_rect(monitor().bounds),
@@ -896,8 +908,13 @@ pub(crate) mod tests {
             frame: monitor().frame,
         };
         let beside_bounds = beside.bounds;
-        let overlay = Overlay::show(&[monitor(), beside], Opening::default(), Vec::new, |_| {})
-            .expect("the overlay opens");
+        let overlay = Overlay::show(
+            &Rc::new(vec![monitor(), beside]),
+            Opening::default(),
+            Vec::new,
+            |_| {},
+        )
+        .expect("the overlay opens");
         let moved_onto = |window: HWND| {
             // SAFETY: the message is handled on this thread by a window created above.
             unsafe { SendMessageW(window, WM_MOUSEMOVE, None, Some(LPARAM(0))) };
@@ -919,7 +936,7 @@ pub(crate) mod tests {
         let asked = Rc::new(Cell::new(None));
         let sink = Rc::clone(&asked);
         let overlay = Overlay::show(
-            &[monitor()],
+            &Rc::new(vec![monitor()]),
             Opening {
                 selected: Some(screen),
                 ..Opening::default()
@@ -958,7 +975,7 @@ pub(crate) mod tests {
 
         let _screen = screen();
         let overlay = Overlay::show(
-            &[monitor()],
+            &Rc::new(vec![monitor()]),
             Opening {
                 selected: Some(monitor().bounds),
                 ..Opening::default()
@@ -998,7 +1015,7 @@ pub(crate) mod tests {
     fn the_toolbar_tips_come_with_the_first_move_and_say_each_name_shortcut_or_why_off() {
         let _screen = screen();
         let overlay = Overlay::show(
-            &[monitor()],
+            &Rc::new(vec![monitor()]),
             Opening {
                 selected: Some(monitor().bounds),
                 saving_off: Some(SavingOff::ClipboardOnly),
@@ -1041,8 +1058,13 @@ pub(crate) mod tests {
         };
 
         let _screen = screen();
-        let overlay = Overlay::show(&[monitor()], Opening::default(), Vec::new, |_| {})
-            .expect("the overlay opens");
+        let overlay = Overlay::show(
+            &Rc::new(vec![monitor()]),
+            Opening::default(),
+            Vec::new,
+            |_| {},
+        )
+        .expect("the overlay opens");
         // SAFETY: reads the class of a window this thread owns; the arrow is a shared cursor.
         let (pointer, arrow) = unsafe {
             (
@@ -1061,7 +1083,7 @@ pub(crate) mod tests {
         let sink = Rc::clone(&chosen);
         let selected = monitor().bounds;
         let overlay = Overlay::show(
-            &[monitor()],
+            &Rc::new(vec![monitor()]),
             Opening {
                 selected: Some(selected),
                 saving_off: Some(SavingOff::ClipboardOnly),
@@ -1127,7 +1149,7 @@ pub(crate) mod tests {
             frame: BgraFrame::new(800, 600, vec![128; 800 * 600 * 4]).expect("800x600 BGRA"),
         };
         let overlay = Overlay::show(
-            &[large],
+            &Rc::new(vec![large]),
             Opening {
                 selected: Some(RECT {
                     left: 100,
@@ -1196,11 +1218,16 @@ pub(crate) mod tests {
             Rc::clone(&freed),
             Rc::clone(&freed_during),
         );
-        let overlay = Overlay::show(&[monitor()], Opening::default(), Vec::new, move |_| {
-            let Freed(_) = &guard;
-            drop(closing.borrow_mut().take());
-            report.set(Some(watching.get()));
-        })
+        let overlay = Overlay::show(
+            &Rc::new(vec![monitor()]),
+            Opening::default(),
+            Vec::new,
+            move |_| {
+                let Freed(_) = &guard;
+                drop(closing.borrow_mut().take());
+                report.set(Some(watching.get()));
+            },
+        )
         .expect("the overlay opens");
         let window = overlay.windows[0];
         *slot.borrow_mut() = Some(overlay);
@@ -1218,7 +1245,7 @@ pub(crate) mod tests {
     #[test]
     fn an_overlay_given_no_monitor_says_so_and_opens_nothing() {
         let _screen = screen();
-        let shown = Overlay::show(&[], Opening::default(), Vec::new, |_| {});
+        let shown = Overlay::show(&Rc::new(vec![]), Opening::default(), Vec::new, |_| {});
         assert!(matches!(shown, Err(Error::NoCaptures)), "{:?}", shown.err());
     }
 
@@ -1227,9 +1254,14 @@ pub(crate) mod tests {
         let _screen = screen();
         let cancelled = Rc::new(Cell::new(false));
         let sink = Rc::clone(&cancelled);
-        let overlay = Overlay::show(&[monitor()], Opening::default(), Vec::new, move |event| {
-            sink.set(matches!(event, OverlayEvent::Cancelled));
-        })
+        let overlay = Overlay::show(
+            &Rc::new(vec![monitor()]),
+            Opening::default(),
+            Vec::new,
+            move |event| {
+                sink.set(matches!(event, OverlayEvent::Cancelled));
+            },
+        )
         .expect("the overlay opens");
         assert!(
             held(HOT_KEY_MODIFIERS(0), VK_TAB),
@@ -1265,7 +1297,12 @@ pub(crate) mod tests {
         // SAFETY: a thread hotkey needs no window; it is released below.
         unsafe { RegisterHotKey(None, TAKEN, modifiers, u32::from(last.0)) }
             .expect("no other program holds the overlay's last key");
-        let shown = Overlay::show(&[monitor()], Opening::default(), Vec::new, |_| {});
+        let shown = Overlay::show(
+            &Rc::new(vec![monitor()]),
+            Opening::default(),
+            Vec::new,
+            |_| {},
+        );
         // SAFETY: TAKEN was registered above on this thread.
         unsafe { UnregisterHotKey(None, TAKEN) }.expect("the taken key was registered");
         assert!(

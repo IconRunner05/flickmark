@@ -121,9 +121,8 @@ impl Caption {
     }
 }
 
-/// What one monitor's surface keeps to draw the loupe: its frozen pixels, for the colour.
+/// What one monitor's surface keeps to draw the loupe.
 pub(crate) struct Paint {
-    bgra: Vec<u8>,
     monitor: RECT,
     scale: f32,
     cells: i32,
@@ -135,11 +134,10 @@ pub(crate) struct Paint {
 }
 
 impl Paint {
-    /// The loupe's paint for a surface drawn by `target` over `monitor`, whose frozen pixels
-    /// are `bgra`, at `scale` physical pixels per DIP, in `palette`.
+    /// The loupe's paint for a surface drawn by `target` over `monitor`, at `scale` physical
+    /// pixels per DIP, in `palette`.
     pub(crate) fn new(
         target: &ID2D1RenderTarget,
-        bgra: Vec<u8>,
         monitor: RECT,
         scale: f32,
         palette: &Palette,
@@ -147,7 +145,6 @@ impl Paint {
         // SAFETY: each colour lives in `palette`, which outlives its call.
         let brush = |colour| unsafe { target.CreateSolidColorBrush(colour, None) };
         Ok(Self {
-            bgra,
             monitor,
             scale,
             cells: cells(scale),
@@ -160,23 +157,26 @@ impl Paint {
     }
 
     /// Draws the loupe for a pointer `at` from `frozen` with `target`, shifted by `origin`
-    /// into its pixels, if the pointer is on this monitor.
+    /// into its pixels, if the pointer is on this monitor; the caption names the colour under
+    /// it in `bgra`, the same frame's pixels.
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
         reason = "the loupe is a few hundred pixels and screen coordinates fit in f32"
     )]
-    pub(crate) fn draw(&self, target: &ID2D1RenderTarget, frozen: &ID2D1Bitmap, at: POINT) {
+    pub(crate) fn draw(
+        &self,
+        target: &ID2D1RenderTarget,
+        frozen: &ID2D1Bitmap,
+        at: POINT,
+        bgra: &[u8],
+    ) {
         let origin = POINT {
             x: self.monitor.left,
             y: self.monitor.top,
         };
-        let Some(caption) = caption(
-            &self.bgra,
-            self.monitor.right - self.monitor.left,
-            origin,
-            at,
-        ) else {
+        let Some(caption) = caption(bgra, self.monitor.right - self.monitor.left, origin, at)
+        else {
             return;
         };
         let (cells, size) = (self.cells, ZOOM * self.cells);
@@ -455,7 +455,7 @@ mod tests {
                     &raw const bitmap_properties,
                 )?;
                 let target: ID2D1RenderTarget = target.cast()?;
-                let paint = Paint::new(&target, frozen_pixels, MONITOR, scale, &Palette::of(None))?;
+                let paint = Paint::new(&target, MONITOR, scale, &Palette::of(None))?;
                 target.BeginDraw();
                 target.DrawBitmap(
                     &frozen,
@@ -464,7 +464,7 @@ mod tests {
                     D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
                     None,
                 );
-                paint.draw(&target, &frozen, at);
+                paint.draw(&target, &frozen, at, &frozen_pixels);
                 target.EndDraw(None, None)?;
                 let length = usize::try_from(side * side * 4).expect("an image fits in memory");
                 let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), length).to_vec();

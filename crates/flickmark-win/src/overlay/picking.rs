@@ -140,7 +140,7 @@ mod tests {
         let copied = Rc::new(RefCell::new(Vec::new()));
         let sink = Rc::clone(&copied);
         let overlay = Overlay::show(
-            &[monitor()],
+            &Rc::new(vec![monitor()]),
             Opening {
                 pickable,
                 ..Opening::default()
@@ -320,7 +320,7 @@ mod tests {
             title: "Notes".to_owned(),
         }];
         let overlay = Overlay::show(
-            &[desktop],
+            &Rc::new(vec![desktop]),
             Opening {
                 pickable,
                 ..Opening::default()
