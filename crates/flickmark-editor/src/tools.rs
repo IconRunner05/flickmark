@@ -97,6 +97,10 @@ impl ToolbarMenus {
         self.open = Some((menu, MenuFocus::open(rows, window, cx)));
     }
 
+    pub(crate) fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
     /// Closes the open menu, if there is one, the keyboard back on its button.
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut App) {
         if let Some((menu, _)) = self.open.take() {

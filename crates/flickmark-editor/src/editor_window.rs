@@ -356,6 +356,15 @@ impl EditorView {
         }
     }
 
+    /// Whether picking `tool` would leave the tool, its group's button and the toolbar menus as
+    /// they are. The crop is part of the tool: only the Crop tool holds one.
+    fn picking_changes_nothing(&self, tool: Tool, cx: &App) -> bool {
+        let shown = shown_tools(cx);
+        let mut picked = shown;
+        picked.pick(tool);
+        tool == self.tool && picked == shown && !self.toolbar_menus.is_open()
+    }
+
     /// Makes `tool` the current tool, shown on its group's button, any open menu closed.
     fn pick_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut App) {
         // Leaving the Crop tool applies its crop.

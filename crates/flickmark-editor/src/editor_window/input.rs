@@ -2,7 +2,7 @@ use flickmark_core::{
     Activity, BoxPress, Command, CopiedShape, Drag, History, KeyAction, Modifiers, Output, PointF,
     Press, Start, TextKey, Tool, action_for_key, shape_at, text_reopened_at,
 };
-use gpui::{Context, KeyDownEvent, ModifiersChangedEvent, Pixels, Point, Window, point};
+use gpui::{App, Context, KeyDownEvent, ModifiersChangedEvent, Pixels, Point, Window, point};
 
 use super::{EditorView, Pan, edit_refusal};
 use crate::canvas::Pointer;
@@ -263,7 +263,11 @@ impl EditorView {
     }
 
     /// Does what a key asks, or a toolbar button that takes the same action.
+    /// Does what `action` asks, and asks for a frame unless it leaves everything as it is.
     pub(super) fn act(&mut self, action: KeyAction, window: &mut Window, cx: &mut Context<Self>) {
+        if self.leaves_all_as_is(action, cx) {
+            return;
+        }
         match action {
             KeyAction::Undo => self.undo_or_redo(History::undo),
             KeyAction::Redo => self.undo_or_redo(History::redo),
@@ -349,6 +353,37 @@ impl EditorView {
         }
         cx.notify();
     }
+
+    /// Whether `action` has nothing to act on now, so doing it would change nothing on screen.
+    fn leaves_all_as_is(&self, action: KeyAction, cx: &App) -> bool {
+        match action {
+            KeyAction::Undo => self.history.to_undo().is_none(),
+            KeyAction::Redo => self.history.to_redo().is_none(),
+            KeyAction::RemoveSelected | KeyAction::Restack(_) => self.selected.is_none(),
+            KeyAction::Paste => self.copied.is_none(),
+            KeyAction::FitView => self.placement.is_none(),
+            KeyAction::PickTool(tool) => self.picking_changes_nothing(tool, cx),
+            KeyAction::BackToSelect => {
+                self.sampling.is_none()
+                    && self.selected.is_none()
+                    && self.picking_changes_nothing(Tool::Select, cx)
+            }
+            KeyAction::ActualSize
+            | KeyAction::ApplyCrop
+            | KeyAction::CancelCrop
+            | KeyAction::RemoveLinePoint
+            | KeyAction::OpenSettings
+            | KeyAction::HoldToPan
+            | KeyAction::FocusNext
+            | KeyAction::FocusPrevious
+            | KeyAction::Deliver(_)
+            | KeyAction::Copy
+            | KeyAction::SaveAs
+            | KeyAction::CloseWindow
+            | KeyAction::FinishLine
+            | KeyAction::Text(_) => false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -428,5 +463,79 @@ mod tests {
             1,
             "a zoom at the limit leaves the frame as it was"
         );
+    }
+
+    /// How many frames an editor fresh on a plain capture asks for while `then` is typed,
+    /// after `first`.
+    fn frames_for(cx: &mut TestAppContext, first: &str, then: &str) -> usize {
+        let (view, cx) = editor_on(cx, None);
+        if !first.is_empty() {
+            cx.simulate_keystrokes(first);
+        }
+        cx.run_until_parked();
+        let frames = Rc::new(Cell::new(0));
+        let counted = Rc::clone(&frames);
+        let _counting =
+            cx.update(|_, cx| cx.observe(&view, move |_, _| counted.set(counted.get() + 1)));
+        cx.simulate_keystrokes(then);
+        cx.run_until_parked();
+        frames.get()
+    }
+
+    #[gpui::test]
+    fn undo_and_redo_with_nothing_to_replay_leave_the_frame_alone(cx: &mut TestAppContext) {
+        assert_eq!(
+            frames_for(cx, "", "ctrl-z ctrl-y"),
+            0,
+            "nothing to undo or redo"
+        );
+    }
+
+    #[gpui::test]
+    fn delete_and_restack_with_nothing_selected_leave_the_frame_alone(cx: &mut TestAppContext) {
+        assert_eq!(frames_for(cx, "", "delete ctrl-]"), 0, "nothing selected");
+    }
+
+    #[gpui::test]
+    fn paste_with_nothing_copied_leaves_the_frame_alone(cx: &mut TestAppContext) {
+        assert_eq!(frames_for(cx, "", "ctrl-v"), 0, "nothing copied");
+    }
+
+    #[gpui::test]
+    fn fitting_an_image_already_fitted_leaves_the_frame_alone(cx: &mut TestAppContext) {
+        assert_eq!(frames_for(cx, "", "ctrl-0"), 0, "already fitted");
+    }
+
+    #[gpui::test]
+    fn picking_the_tool_in_use_leaves_the_frame_alone(cx: &mut TestAppContext) {
+        assert_eq!(frames_for(cx, "", "v escape"), 0, "Select, already picked");
+        assert_eq!(frames_for(cx, "r", "r"), 0, "Rectangle, already picked");
+        assert_eq!(
+            frames_for(cx, "", "r"),
+            2,
+            "a new tool redraws, and refits its strip"
+        );
+    }
+
+    #[gpui::test]
+    fn picking_the_tool_in_use_redraws_when_another_window_changed_its_button(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, cx) = editor_on(cx, None);
+        cx.simulate_keystrokes("r");
+        cx.update(|_, cx| crate::tools::show_tool(Tool::Ellipse, cx));
+        cx.run_until_parked();
+        let frames = Rc::new(Cell::new(0));
+        let counted = Rc::clone(&frames);
+        let _counting =
+            cx.update(|_, cx| cx.observe(&view, move |_, _| counted.set(counted.get() + 1)));
+        cx.simulate_keystrokes("r");
+        cx.run_until_parked();
+        assert_eq!(frames.get(), 1, "the Shapes button shows Rectangle again");
+        assert_eq!(cx.update(|_, cx| crate::tools::shown_tools(cx)), {
+            let mut shown = flickmark_core::ShownTools::default();
+            shown.pick(Tool::Rectangle);
+            shown
+        });
     }
 }
