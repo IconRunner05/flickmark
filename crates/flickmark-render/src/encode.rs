@@ -46,19 +46,22 @@ pub fn encode(flattened: &Flattened, format: Format) -> Result<Vec<u8>, Error> {
                 .map_err(Error::Encode)?;
         }
         Format::Bmp => {
-            let bitmap = clipboard_bitmap(image)?;
             let too_large = || Error::TooLarge { width, height };
-            let file_size = u32::try_from(bitmap.len())
+            let file_size = u32::try_from(pixels.len())
                 .ok()
-                .and_then(|length| length.checked_add(FILE_HEADER_SIZE))
+                .and_then(|length| length.checked_add(FILE_HEADER_SIZE + INFO_HEADER_SIZE))
                 .ok_or_else(too_large)?;
+            bytes.reserve_exact(file_size as usize);
             bytes.extend(b"BM");
             bytes.extend(file_size.to_le_bytes());
             bytes.extend([0; 4]);
             bytes.extend((FILE_HEADER_SIZE + INFO_HEADER_SIZE).to_le_bytes());
-            bytes.extend(bitmap);
+            clipboard_bitmap(image, &mut bytes)?;
         }
-        Format::ClipboardBitmap => bytes = clipboard_bitmap(image)?,
+        Format::ClipboardBitmap => {
+            bytes.reserve_exact(INFO_HEADER_SIZE as usize + pixels.len());
+            clipboard_bitmap(image, &mut bytes)?;
+        }
     }
     Ok(bytes)
 }
@@ -69,9 +72,9 @@ const BI_BITFIELDS: u32 = 3;
 const LCS_SRGB: u32 = u32::from_be_bytes(*b"sRGB");
 const LCS_GM_IMAGES: u32 = 4;
 
-/// A BITMAPV5HEADER, then 32-bit BGRA rows bottom-up, every pixel opaque. Layout:
-/// <https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapv5header>
-fn clipboard_bitmap(image: &RgbaImage) -> Result<Vec<u8>, Error> {
+/// Appends to `bytes` a BITMAPV5HEADER, then 32-bit BGRA rows bottom-up, every pixel opaque.
+/// Layout: <https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapv5header>
+fn clipboard_bitmap(image: &RgbaImage, bytes: &mut Vec<u8>) -> Result<(), Error> {
     let too_large = || Error::TooLarge {
         width: image.width(),
         height: image.height(),
@@ -80,7 +83,6 @@ fn clipboard_bitmap(image: &RgbaImage) -> Result<Vec<u8>, Error> {
     let height = i32::try_from(image.height()).map_err(|_| too_large())?;
     let image_size = u32::try_from(image.pixels().len()).map_err(|_| too_large())?;
 
-    let mut bytes = Vec::with_capacity(INFO_HEADER_SIZE as usize + image.pixels().len());
     bytes.extend(INFO_HEADER_SIZE.to_le_bytes());
     bytes.extend(width.to_le_bytes());
     bytes.extend(height.to_le_bytes());
@@ -104,7 +106,7 @@ fn clipboard_bitmap(image: &RgbaImage) -> Result<Vec<u8>, Error> {
             bytes.extend([b, g, r, 255]);
         }
     }
-    Ok(bytes)
+    Ok(())
 }
 
 /// A straight RGBA pixel laid over opaque white.
