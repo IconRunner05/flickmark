@@ -92,9 +92,10 @@ impl EditorView {
             Pointer::Scroll { by, placement } => {
                 let viewport = self.viewport(window);
                 let scrolled = placement.scrolled(by, viewport.room, viewport.area);
-                if scrolled != placement {
-                    self.placement = Some(scrolled);
+                if scrolled == placement {
+                    return;
                 }
+                self.placement = Some(scrolled);
             }
             Pointer::Menu {
                 at,
@@ -336,5 +337,67 @@ impl EditorView {
             }
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use flickmark_core::{Document, RgbaImage};
+    use gpui::{TestAppContext, px};
+
+    use super::*;
+    use crate::placement::Placement;
+    use crate::theme::WindowSurface;
+
+    #[gpui::test]
+    fn a_scroll_redraws_only_when_it_moves_the_image(cx: &mut TestAppContext) {
+        let capture = RgbaImage::new(64, 48, vec![255; 64 * 48 * 4]).unwrap();
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            EditorView::new(
+                Document::new(Arc::new(capture)),
+                None,
+                None,
+                Rc::new(|_| None),
+                Rc::new(|_| {}),
+                WindowSurface::Solid,
+                window,
+                cx,
+            )
+        });
+        let notifies = Rc::new(Cell::new(0));
+        let counted = Rc::clone(&notifies);
+        let _counting =
+            cx.update(|_, cx| cx.observe(&view, move |_, _| counted.set(counted.get() + 1)));
+        let mut scroll_towards_the_bottom = || {
+            view.update_in(cx, |view, window, cx| {
+                let placement = view.viewport(window).placement;
+                let zoomed = Placement {
+                    scale: 100.0,
+                    ..placement
+                };
+                let placement = view.placement.unwrap_or(zoomed);
+                view.pointer(
+                    Pointer::Scroll {
+                        by: point(px(0.0), px(-1.0e6)),
+                        placement,
+                    },
+                    window,
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+        };
+        scroll_towards_the_bottom();
+        assert_eq!(notifies.get(), 1, "a scroll that moves the image redraws");
+        scroll_towards_the_bottom();
+        assert_eq!(
+            notifies.get(),
+            1,
+            "a scroll at the edge leaves the frame as it was"
+        );
     }
 }
