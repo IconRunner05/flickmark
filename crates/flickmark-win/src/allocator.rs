@@ -106,7 +106,7 @@ fn put_back_in_dumps(block: *mut u8, size: usize) {
 /// # Safety
 ///
 /// `block` is valid for writes of `size` bytes.
-unsafe fn wipe(block: *mut u8, size: usize) {
+pub(crate) unsafe fn wipe(block: *mut u8, size: usize) {
     let head = block.align_offset(align_of::<usize>()).min(size);
     let words = (size - head) / size_of::<usize>();
     let tail = head + words * size_of::<usize>();

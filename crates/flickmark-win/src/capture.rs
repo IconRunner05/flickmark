@@ -13,6 +13,7 @@ use windows::core::BOOL;
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use crate::Error;
+use crate::allocator::wipe;
 use crate::struct_size;
 
 mod devices;
@@ -298,7 +299,7 @@ fn bitblt(bounds: RECT) -> Result<MonitorImage, Error> {
                 bounds.top,
                 SRCCOPY | CAPTUREBLT,
             )
-            .map(|()| std::slice::from_raw_parts(bits.cast::<u8>(), length).to_vec());
+            .map(|()| take_pixels(bits.cast(), length));
             SelectObject(memory, previous);
             let deleted = DeleteObject(bitmap.into());
             debug_assert!(deleted.as_bool(), "a bitmap made here is deleted once");
@@ -313,6 +314,21 @@ fn bitblt(bounds: RECT) -> Result<MonitorImage, Error> {
             frame: BgraFrame::new(width, height, pixels)
                 .expect("the DIB holds width x height pixels"),
         })
+    }
+}
+
+/// The `length` bytes at `bits` copied out, after which `bits` holds zeros: Windows frees a
+/// DIB section's pixels with the bitmap and does not wipe them.
+///
+/// # Safety
+///
+/// `bits` is valid for reads and writes of `length` bytes.
+unsafe fn take_pixels(bits: *mut u8, length: usize) -> Vec<u8> {
+    // SAFETY: the caller's guarantee covers both the read and the wipe.
+    unsafe {
+        let pixels = std::slice::from_raw_parts(bits, length).to_vec();
+        wipe(bits, length);
+        pixels
     }
 }
 
@@ -491,5 +507,14 @@ mod tests {
             Some(rect(0, 0, 4, 2))
         );
         assert_eq!(monitor_containing(&captures, POINT { x: 4, y: 0 }), None);
+    }
+
+    #[test]
+    fn pixels_taken_from_a_bitmap_leave_zeros_behind() {
+        let mut bits: Vec<u8> = (0..=255).collect();
+        // SAFETY: `bits` holds 256 bytes.
+        let pixels = unsafe { take_pixels(bits.as_mut_ptr(), bits.len()) };
+        assert_eq!(pixels, (0..=255).collect::<Vec<u8>>());
+        assert!(bits.iter().all(|&byte| byte == 0));
     }
 }
