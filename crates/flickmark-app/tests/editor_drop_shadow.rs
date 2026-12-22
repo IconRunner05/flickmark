@@ -12,7 +12,7 @@ mod on_screen;
 
 use flickmark_core::{Color, RgbaImage};
 use on_screen::check_editor;
-use on_screen::fade::{BAND_STEP, BAND_WIDTH, EDGE, Lines, STAIRCASE, bands, greens};
+use on_screen::fade::{BAND_STEP, BAND_WIDTH, EDGE, Lines, STAIRCASE, greens};
 
 const TEST: &str = "the_drop_shadow_round_the_card_fades_without_bands";
 /// Narrower than the editor's smallest window, so the card sits in a wide margin.
@@ -93,7 +93,7 @@ fn read_the_drop_shadow() -> Result<(), String> {
             ));
         }
     }
-    let bands = bands(&right) + bands(&left) + bands(&below);
+    let bands = lines.bands(&right) + lines.bands(&left) + lines.bands(&below);
     if bands >= STAIRCASE {
         return Err(format!(
             "the drop shadow shows {bands} bands: runs at least {BAND_WIDTH} px wide of one \

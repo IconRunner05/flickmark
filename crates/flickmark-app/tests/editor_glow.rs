@@ -11,7 +11,7 @@ mod on_screen;
 use flickmark_core::RgbaImage;
 use flickmark_win::log::memory::held;
 use on_screen::check_editor;
-use on_screen::fade::{BAND_STEP, BAND_WIDTH, Lines, STAIRCASE, bands, greens};
+use on_screen::fade::{BAND_STEP, BAND_WIDTH, Lines, STAIRCASE, greens};
 
 const TEST: &str = "the_glow_round_the_card_fades_without_bands";
 /// Narrower than the editor's smallest window, so the card sits in a wide margin of glow.
@@ -57,7 +57,7 @@ fn read_the_glow() -> Result<(), String> {
     }
     let corner = diagonal(lines.image_left(), lines.image_bottom())?;
     println!("into the bottom left corner, greens from outside: {corner:?}");
-    let bands = bands(&right) + bands(&left) + bands(&above);
+    let bands = lines.bands(&right) + lines.bands(&left) + lines.bands(&above);
     let outside = corner
         .iter()
         .position(|green| green.abs_diff(LEVEL) <= 2)

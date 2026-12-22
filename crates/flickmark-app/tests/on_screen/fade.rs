@@ -2,12 +2,12 @@
 //! each side of the capture, and the runs of one colour along them.
 
 use flickmark_core::Rect;
-use flickmark_win::capture::{Method, RECT, capture_all, region};
+use flickmark_win::capture::{Method, RECT, capture_all, monitor_of, region};
 
 use super::{SCREENSHOT, named, poll};
 
-/// A run of one colour this wide, next to one a level or so away, reads as a band.
-pub const BAND_WIDTH: usize = 6;
+/// A run of one colour this many device-independent pixels wide, next to one a level or so away, reads as a band.
+pub const BAND_WIDTH: f32 = 6.0;
 pub const BAND_STEP: u8 = 3;
 /// This many bands along the lines read as a staircase of them. A well dithered fade can show
 /// one by chance where it holds near one level for a while; an undithered one shows several.
@@ -19,6 +19,8 @@ pub const EDGE: i32 = 3;
 /// each from one side of the editor window to the other, and where the capture lies on them.
 pub struct Lines {
     pub editor: Rect,
+    /// The editor monitor's scale, device pixels to a device-independent one.
+    pub scale: f32,
     pub across: Vec<u8>,
     pub down: Vec<u8>,
     /// The first and last index of the capture's pixels along `across`.
@@ -49,11 +51,20 @@ impl Lines {
         let column = editor.left + EDGE + index(usize::midpoint(first, last));
         let down = greens(column, editor.top + EDGE, column + 1, editor.bottom - EDGE)?;
         let (top, bottom) = image_span(&down, level)?;
+        let scale = monitor_of(RECT {
+            left: editor.left,
+            top: editor.top,
+            right: editor.right,
+            bottom: editor.bottom,
+        })
+        .map_err(|error| error.to_string())?
+        .scale;
         println!(
             "card {card:?} in editor {editor:?}, row {row}, image from {first} to {last} along it, column {column}, image from {top} to {bottom} down it"
         );
         Ok(Self {
             editor,
+            scale,
             across,
             down,
             first,
@@ -81,6 +92,21 @@ impl Lines {
     /// The runs below the capture, down to the window's bottom edge.
     pub fn below(&self) -> Vec<(u8, usize)> {
         runs(&self.down[(self.bottom + 1 + EDGE as usize).min(self.down.len())..])
+    }
+
+    /// How many pairs of neighbouring `runs` read as a band: both at least [`BAND_WIDTH`] wide
+    /// on this monitor and at most [`BAND_STEP`] levels apart.
+    pub fn bands(&self, runs: &[(u8, usize)]) -> usize {
+        // A fade drawn in device-independent pixels spreads each level over `scale` device ones.
+        let wide = |width: usize| {
+            f32::from(u16::try_from(width).unwrap_or(u16::MAX)) >= BAND_WIDTH * self.scale
+        };
+        runs.windows(2)
+            .filter(|pair| {
+                let ((a, wide_a), (b, wide_b)) = (pair[0], pair[1]);
+                a.abs_diff(b) <= BAND_STEP && wide(wide_a) && wide(wide_b)
+            })
+            .count()
     }
 
     /// The screen position of the capture's left column.
@@ -165,15 +191,4 @@ fn runs(greens: &[u8]) -> Vec<(u8, usize)> {
         }
     }
     runs
-}
-
-/// How many pairs of neighbouring runs read as a band: both at least `BAND_WIDTH` wide and at
-/// most `BAND_STEP` levels apart.
-pub fn bands(runs: &[(u8, usize)]) -> usize {
-    runs.windows(2)
-        .filter(|pair| {
-            let ((a, wide_a), (b, wide_b)) = (pair[0], pair[1]);
-            a.abs_diff(b) <= BAND_STEP && wide_a >= BAND_WIDTH && wide_b >= BAND_WIDTH
-        })
-        .count()
 }
