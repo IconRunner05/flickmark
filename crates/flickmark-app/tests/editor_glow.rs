@@ -23,9 +23,12 @@ const CORNER_READ: i32 = 30;
 /// further out: the glow only darkens towards the card, so more is the window showing through
 /// a gap in it.
 const CORNER_NOISE: u8 = 4;
-/// How far the pixel at the capture's edge may stray from the line the next two out draw. A
+/// How far the pixel at the capture's edge may stray from the line the next few out draw. A
 /// strip of window missing its backdrop, or painted twice, there is far further.
-const SEAM_STEP: i16 = 6;
+const SEAM_STEP: f32 = 6.0;
+/// How many pixels past the one at the edge draw the line it is weighed against: enough that
+/// the glow's dither, a few levels either way, does not tip the line.
+const SEAM_LINE: usize = 6;
 /// How many pixels further out the corner's pixel is weighed against.
 const CORNER_OUTSIDE: usize = 3;
 
@@ -89,15 +92,19 @@ fn read_the_glow() -> Result<(), String> {
         ("below", lines.down[lines.bottom + 1..].to_vec()),
     ];
     for (side, outward) in seams {
-        let [next, then, further, ..] = outward[..] else {
-            return Err(format!("fewer than three pixels {side} of the capture"));
-        };
-        println!("{side} of the capture, the first three pixels out: {next} {then} {further}");
-        let expected = 2 * i16::from(then) - i16::from(further);
-        if (i16::from(next) - expected).abs() > SEAM_STEP {
+        let Some(first) = outward.get(..=SEAM_LINE) else {
             return Err(format!(
-                "a seam {side} of the capture: {next} at its edge where the glow leads to \
-                 {expected}"
+                "fewer than {} pixels {side} of the capture",
+                SEAM_LINE + 1
+            ));
+        };
+        println!("{side} of the capture, the first pixels out: {first:?}");
+        let expected = leads_to(&first[1..]);
+        if (f32::from(first[0]) - expected).abs() > SEAM_STEP {
+            return Err(format!(
+                "a seam {side} of the capture: {} at its edge where the glow leads to \
+                 {expected:.0}",
+                first[0]
             ));
         }
     }
@@ -108,6 +115,27 @@ fn read_the_glow() -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// The level the straight line best fitting `beyond`, the pixels one, two and more steps out
+/// from the edge, reaches at the edge itself.
+#[expect(clippy::cast_precision_loss, reason = "a handful of pixels")]
+fn leads_to(beyond: &[u8]) -> f32 {
+    let steps: Vec<f32> = (1..=beyond.len()).map(|step| step as f32).collect();
+    let count = steps.len() as f32;
+    let mean_step = steps.iter().sum::<f32>() / count;
+    let mean_level = beyond.iter().map(|&level| f32::from(level)).sum::<f32>() / count;
+    let (rise, run) = steps
+        .iter()
+        .zip(beyond)
+        .fold((0.0, 0.0), |(rise, run), (step, &level)| {
+            let away = step - mean_step;
+            (
+                rise + away * (f32::from(level) - mean_level),
+                run + away * away,
+            )
+        });
+    mean_level - rise / run * mean_step
 }
 
 /// The green of each screen pixel on the diagonal from `CORNER_READ` pixels out of the card's
