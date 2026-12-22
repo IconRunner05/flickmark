@@ -41,7 +41,7 @@ mod settings_window;
 mod spelling;
 mod thumbnail;
 
-use capture::{Handoff, Shot, capture};
+use capture::{Handoff, Prepared, Shot, capture};
 use delivery::{save_as_start, save_to};
 use editor::open_editor;
 use memory::IDLE_SAMPLE;
@@ -132,6 +132,12 @@ fn on_tray_request(app: &AsyncApp, session: Rc<Session>, request: Request) {
             })
             .detach();
     };
+    let worker = app.clone();
+    let offload = move |work: Box<dyn FnOnce() -> Prepared + Send>,
+                        landed: Box<dyn FnOnce(Prepared)>| {
+        let prepared = worker.background_executor().spawn(async move { work() });
+        worker.spawn(async move |_| landed(prepared.await)).detach();
+    };
     let opener = app.clone();
     let editing = Rc::clone(&session);
     let pass_on = move |image: RgbaImage, to: Handoff| {
@@ -153,14 +159,16 @@ fn on_tray_request(app: &AsyncApp, session: Rc<Session>, request: Request) {
                     HotkeyAction::FullScreen => Shot::Mode(CaptureMode::FullScreen),
                     HotkeyAction::Window => Shot::Mode(CaptureMode::Window),
                     HotkeyAction::LastRegion => Shot::LastRegion,
-                    HotkeyAction::CapturePanel => return panel::open(&session, defer, pass_on),
+                    HotkeyAction::CapturePanel => {
+                        return panel::open(&session, defer, pass_on, offload);
+                    }
                 },
                 Request::EditLastCapture => return thumbnail::edit_last(&session, &pass_on),
                 Request::SaveLastCapture => return thumbnail::save_last(&session),
                 Request::OpenSettings => return open_settings(cx, &session),
                 Request::Exit => return cx.quit(),
             };
-            capture(&session, shot, asked, defer, pass_on);
+            capture(&session, shot, asked, defer, pass_on, offload);
         });
     })
     .detach();
@@ -343,6 +351,8 @@ struct Session {
     captures_started: Cell<u64>,
     /// The capture devices kept from one capture to the next.
     devices: RefCell<Devices>,
+    /// Copies and saves made ready on a worker, landed here in the order they were asked for.
+    landings: delivery::Landings,
     /// Open only under `--log`. Shared with the tray's callback, which can outlive the
     /// session by a request as Flickmark quits.
     log: Rc<RefCell<Option<Log>>>,
@@ -362,6 +372,7 @@ impl Session {
             thumbnails_shown: Cell::new(0),
             last_selection: Cell::new(None),
             captures_started: Cell::new(0),
+            landings: delivery::Landings::default(),
             devices: RefCell::new(Devices::default()),
             log,
         }

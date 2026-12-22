@@ -1,3 +1,5 @@
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
@@ -28,21 +30,35 @@ pub(crate) fn deliver(
     saving: &Saving,
     log: LogFailure,
 ) -> Result<Delivered, DeliveryError> {
+    prepare(output, document, settings, saving, log).and_then(|ready| land(ready, log))
+}
+
+/// A delivery with everything but the clipboard done: the copy's two encodings, waiting
+/// for the UI thread, or the saved file.
+pub(crate) enum Ready {
+    Copy { bitmap: Vec<u8>, png: Vec<u8> },
+    Saved(PathBuf),
+}
+
+/// What [`deliver`] does before the clipboard: the flatten, the encodings and, for Save, the
+/// file write. It needs no window, so it runs on a worker thread.
+pub(crate) fn prepare(
+    output: Output,
+    document: &Document,
+    settings: &Settings,
+    saving: &Saving,
+    log: LogFailure,
+) -> Result<Ready, DeliveryError> {
     if let (Output::Save, Saving::Off(off)) = (output, saving) {
         return Err(DeliveryError::SavingOff(*off));
     }
     let image = flattened(document, log)?;
     match output {
-        Output::Copy => {
-            let bitmap = encode(&image, Format::ClipboardBitmap)
-                .map_err(|error| from_render(&error, log))?;
-            let png = encode(&image, Format::Png).map_err(|error| from_render(&error, log))?;
-            copy_image(&bitmap, &png, log).map_err(|cause| {
-                log("clipboard not_copied", &cause);
-                DeliveryError::ClipboardBusy
-            })?;
-            Ok(Delivered::Copied)
-        }
+        Output::Copy => Ok(Ready::Copy {
+            bitmap: encode(&image, Format::ClipboardBitmap)
+                .map_err(|error| from_render(&error, log))?,
+            png: encode(&image, Format::Png).map_err(|error| from_render(&error, log))?,
+        }),
         Output::Save => {
             let (format, extension) = encoding(settings.save_format);
             let bytes = encode(&image, format).map_err(|error| from_render(&error, log))?;
@@ -56,8 +72,54 @@ pub(crate) fn deliver(
                 &bytes,
                 log,
             )
-            .map(Delivered::Saved)
+            .map(Ready::Saved)
             .map_err(|error| from_save(error, &folder, log))
+        }
+    }
+}
+
+/// Finishes a [`prepare`]d delivery on the UI thread, which owns the clipboard.
+pub(crate) fn land(ready: Ready, log: LogFailure) -> Result<Delivered, DeliveryError> {
+    match ready {
+        Ready::Copy { bitmap, png } => {
+            copy_image(&bitmap, &png, log).map_err(|cause| {
+                log("clipboard not_copied", &cause);
+                DeliveryError::ClipboardBusy
+            })?;
+            Ok(Delivered::Copied)
+        }
+        Ready::Saved(path) => Ok(Delivered::Saved(path)),
+    }
+}
+
+/// Deliveries finished on a worker, landed on the UI thread in the order they were asked
+/// for, so a later capture's copy never lands under an earlier one's.
+#[derive(Default)]
+pub(crate) struct Landings {
+    asked: Cell<u64>,
+    landed: Cell<u64>,
+    waiting: RefCell<BTreeMap<u64, Box<dyn FnOnce()>>>,
+}
+
+impl Landings {
+    /// The place in line of a delivery being asked for now.
+    pub(crate) fn ask(&self) -> u64 {
+        let place = self.asked.get();
+        self.asked.set(place + 1);
+        place
+    }
+
+    /// Lands the delivery at `place` once every earlier one has landed, and every later one
+    /// that was waiting on it.
+    pub(crate) fn arrived(&self, place: u64, land: Box<dyn FnOnce()>) {
+        self.waiting.borrow_mut().insert(place, land);
+        loop {
+            let next = self.landed.get();
+            let Some(land) = self.waiting.borrow_mut().remove(&next) else {
+                return;
+            };
+            self.landed.set(next + 1);
+            land();
         }
     }
 }
@@ -231,6 +293,24 @@ mod tests {
             "{outcome:?}"
         );
         assert_eq!(*logged.borrow(), ["image not_made"]);
+    }
+
+    #[test]
+    fn deliveries_land_in_the_order_they_were_asked_for_whatever_order_they_finish_in() {
+        let landings = Landings::default();
+        let landed = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let places: Vec<u64> = (0..3).map(|_| landings.ask()).collect();
+        for place in [places[2], places[0], places[1]] {
+            let into = std::rc::Rc::clone(&landed);
+            landings.arrived(place, Box::new(move || into.borrow_mut().push(place)));
+            if place == places[2] {
+                assert!(
+                    landed.borrow().is_empty(),
+                    "the last one waits for the first two"
+                );
+            }
+        }
+        assert_eq!(*landed.borrow(), places);
     }
 
     const NO_POLICY: Saving = Saving::Allowed {

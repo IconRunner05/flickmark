@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use flickmark_core::{PanelOutcome, RgbaImage, Timer};
 use flickmark_win::panel::{Countdown, CountdownEvent, Panel, PanelEvent};
 
-use crate::capture::{Defer, Handoff, PassOn, Shot, capture};
+use crate::capture::{Defer, Handoff, Offload, PassOn, Prepared, Shot, capture};
 use crate::settings_window;
 use crate::{Session, Warning};
 
@@ -14,6 +14,7 @@ pub(super) fn open(
     session: &Rc<Session>,
     defer: impl Fn(Duration, Box<dyn FnOnce()>) + 'static,
     pass_on: impl Fn(RgbaImage, Handoff) + 'static,
+    offload: impl Fn(Box<dyn FnOnce() -> Prepared + Send>, Box<dyn FnOnce(Prepared)>) + 'static,
 ) {
     if let Some(panel) = &*session.panel.borrow() {
         return panel.bring_forward();
@@ -23,6 +24,7 @@ pub(super) fn open(
     }
     let defer: Rc<Defer> = Rc::new(defer);
     let pass_on: Rc<PassOn> = Rc::new(pass_on);
+    let offload: Rc<Offload> = Rc::new(offload);
     let closing = Rc::clone(session);
     let options = settings_window::options_for(session);
     let shown = Panel::show(
@@ -36,13 +38,15 @@ pub(super) fn open(
                 let after = Rc::clone(&closing);
                 let defer_again = Rc::clone(&defer);
                 let pass_on = Rc::clone(&pass_on);
+                let offload = Rc::clone(&offload);
                 defer(
                     Duration::ZERO,
                     Box::new(move || {
                         after.panel.borrow_mut().take();
                         match outcome {
                             PanelOutcome::Capture { mode, timer } => {
-                                wait(&after, Shot::Mode(mode), timer, defer_again, pass_on);
+                                let ways = (defer_again, pass_on, offload);
+                                wait(&after, Shot::Mode(mode), timer, ways);
                             }
                             PanelOutcome::Stay | PanelOutcome::Cancel => {}
                         }
@@ -72,9 +76,14 @@ pub(super) fn open(
 }
 
 /// Captures `shot` once `timer` has counted down, or at once when it is Off.
-fn wait(session: &Rc<Session>, shot: Shot, timer: Timer, defer: Rc<Defer>, pass_on: Rc<PassOn>) {
+fn wait(
+    session: &Rc<Session>,
+    shot: Shot,
+    timer: Timer,
+    (defer, pass_on, offload): (Rc<Defer>, Rc<PassOn>, Rc<Offload>),
+) {
     if timer == Timer::Off {
-        return start(session, shot, &defer, &pass_on);
+        return start(session, shot, &defer, &pass_on, &offload);
     }
     let ending = Rc::clone(session);
     let counted = Countdown::start(timer, move |event| {
@@ -84,6 +93,7 @@ fn wait(session: &Rc<Session>, shot: Shot, timer: Timer, defer: Rc<Defer>, pass_
         let ended = Rc::clone(&ending);
         let defer_again = Rc::clone(&defer);
         let pass_on = Rc::clone(&pass_on);
+        let offload = Rc::clone(&offload);
         // The event arrives inside the countdown's window procedure, so the window goes, and
         // the capture starts, after it returns.
         defer(
@@ -91,7 +101,9 @@ fn wait(session: &Rc<Session>, shot: Shot, timer: Timer, defer: Rc<Defer>, pass_
             Box::new(move || {
                 ended.countdown.borrow_mut().take();
                 match event {
-                    CountdownEvent::Elapsed => start(&ended, shot, &defer_again, &pass_on),
+                    CountdownEvent::Elapsed => {
+                        start(&ended, shot, &defer_again, &pass_on, &offload);
+                    }
                     CountdownEvent::Cancelled | CountdownEvent::DrawFailed(_) => {}
                     CountdownEvent::TimerFailed(error) => ended.warn(Warning::Failed(
                         "The countdown stopped, so nothing was captured",
@@ -107,14 +119,22 @@ fn wait(session: &Rc<Session>, shot: Shot, timer: Timer, defer: Rc<Defer>, pass_
     }
 }
 
-fn start(session: &Rc<Session>, shot: Shot, defer: &Rc<Defer>, pass_on: &Rc<PassOn>) {
+fn start(
+    session: &Rc<Session>,
+    shot: Shot,
+    defer: &Rc<Defer>,
+    pass_on: &Rc<PassOn>,
+    offload: &Rc<Offload>,
+) {
     let defer = Rc::clone(defer);
     let pass_on = Rc::clone(pass_on);
+    let offload = Rc::clone(offload);
     capture(
         session,
         shot,
         Instant::now(),
         move |after, job| defer(after, job),
         move |image, to| pass_on(image, to),
+        move |work, landed| offload(work, landed),
     );
 }

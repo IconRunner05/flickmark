@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,14 +13,18 @@ use flickmark_win::capture::{
 };
 use flickmark_win::overlay::{Opening, Overlay, OverlayEvent, Stages};
 
-use crate::delivery::deliver;
-use crate::{Session, Warning};
+use crate::delivery::{Ready, land, prepare};
+use crate::{Session, Warning, failure_line};
 use crate::{settings_window, thumbnail};
 
 /// Runs a job on GPUI's executor after a wait, outside any window procedure.
 pub(super) type Defer = dyn Fn(Duration, Box<dyn FnOnce()>);
 /// Hands an image on to the editor or the Save As dialog.
 pub(super) type PassOn = dyn Fn(RgbaImage, Handoff);
+/// A delivery made ready on a worker, with the failure lines it would have logged.
+pub(super) type Prepared = (Result<Ready, DeliveryError>, Vec<String>);
+/// Runs the first job on a worker thread, then the second with its result on GPUI's thread.
+pub(super) type Offload = dyn Fn(Box<dyn FnOnce() -> Prepared + Send>, Box<dyn FnOnce(Prepared)>);
 
 /// Where the overlay hands a selection on to GPUI: the editor, or the Save As dialog
 /// once the overlay has closed.
@@ -37,8 +42,8 @@ enum Next {
     Nothing,
     /// The Save As dialog for this image.
     SaveAs(RgbaImage),
-    /// The thumbnail of a capture copied or saved from this selection.
-    Thumbnail(Arc<RgbaImage>, RECT),
+    /// Copy or save this selection, as the user asked at that moment.
+    Deliver(RECT, Output, Instant),
 }
 
 /// What a capture takes: a capture mode, from its hotkey or the capture panel, or the
@@ -96,14 +101,23 @@ fn overlay_or_at_once(
     planned: Plan,
     defer: &Rc<Defer>,
     pass_on: &Rc<PassOn>,
+    offload: &Offload,
 ) -> Option<(Option<RECT>, bool)> {
     match planned {
         Plan::Overlay(selected) => return Some((selected, false)),
         Plan::PickWindow => return Some((None, true)),
         Plan::Copy(selected) => {
-            if let Some(image) = finish(session, captures, selected, Output::Copy) {
-                thumbnail::show(session, image, selected, defer, pass_on);
-            }
+            let then = thumbnail_of(session, selected, defer, pass_on);
+            let asked = Instant::now();
+            finish(
+                session,
+                captures,
+                selected,
+                Output::Copy,
+                asked,
+                offload,
+                then,
+            );
         }
         Plan::Edit(selected) => match region(captures, selected) {
             Ok(image) => pass_on(image, Handoff::Editor { from: selected }),
@@ -145,6 +159,7 @@ pub(super) fn capture(
     asked: Instant,
     defer: impl Fn(Duration, Box<dyn FnOnce()>) + 'static,
     pass_on: impl Fn(RgbaImage, Handoff) + 'static,
+    offload: impl Fn(Box<dyn FnOnce() -> Prepared + Send>, Box<dyn FnOnce(Prepared)>) + 'static,
 ) {
     if session.overlay.borrow().is_some() {
         return;
@@ -162,6 +177,7 @@ pub(super) fn capture(
     stage("started");
     let defer: Rc<Defer> = Rc::new(defer);
     let pass_on: Rc<PassOn> = Rc::new(pass_on);
+    let offload: Rc<Offload> = Rc::new(offload);
     let Some(Desktop {
         monitors: captures,
         copied,
@@ -196,9 +212,9 @@ pub(super) fn capture(
         remembered,
         under_pointer,
     );
-    let Some((selected, picking)) = planned
-        .and_then(|planned| overlay_or_at_once(session, &captures, planned, &defer, &pass_on))
-    else {
+    let Some((selected, picking)) = planned.and_then(|planned| {
+        overlay_or_at_once(session, &captures, planned, &defer, &pass_on, &*offload)
+    }) else {
         session.log_capture(&copied, &adapters, &outputs, &captures);
         return session.after_use(&*defer);
     };
@@ -226,7 +242,7 @@ pub(super) fn capture(
             after_selecting,
         },
         options,
-        overlay_listener(session, frozen, defer, pass_on),
+        overlay_listener(session, frozen, defer, pass_on, offload),
     );
     match shown {
         Ok(shown) => {
@@ -265,6 +281,7 @@ fn overlay_listener(
     frozen: Rc<Vec<MonitorImage>>,
     defer: Rc<Defer>,
     pass_on: Rc<PassOn>,
+    offload: Rc<Offload>,
 ) -> impl FnMut(OverlayEvent) + 'static {
     let finishing = Rc::clone(session);
     move |event| {
@@ -282,9 +299,16 @@ fn overlay_listener(
         let closing = Rc::clone(&finishing);
         let pass_on = Rc::clone(&pass_on);
         let sampling = Rc::clone(&defer);
+        let frozen = Rc::clone(&frozen);
+        let offload = Rc::clone(&offload);
         defer(
             Duration::ZERO,
             Box::new(move || {
+                // The worker encodes while the overlay fades.
+                if let Next::Deliver(selected, output, asked) = next {
+                    let then = thumbnail_of(&closing, selected, &sampling, &pass_on);
+                    finish(&closing, &frozen, selected, output, asked, &*offload, then);
+                }
                 let overlay = closing.overlay.borrow_mut().take();
                 if let Some(overlay) = overlay {
                     if handoff {
@@ -294,11 +318,8 @@ fn overlay_listener(
                     }
                 }
                 match next {
-                    Next::Nothing => {}
+                    Next::Nothing | Next::Deliver(..) => {}
                     Next::SaveAs(image) => pass_on(image, Handoff::SaveAs),
-                    Next::Thumbnail(image, selected) => {
-                        thumbnail::show(&closing, image, selected, &sampling, &pass_on);
-                    }
                 }
                 closing.after_use(&*sampling);
             }),
@@ -367,15 +388,11 @@ fn on_overlay_event(
         OverlayEvent::Cancelled => {}
         OverlayEvent::Copy(selected) => {
             session.last_selection.set(Some(selected));
-            if let Some(image) = finish(session, frozen, selected, Output::Copy) {
-                return Next::Thumbnail(image, selected);
-            }
+            return Next::Deliver(selected, Output::Copy, Instant::now());
         }
         OverlayEvent::Save(selected) => {
             session.last_selection.set(Some(selected));
-            if let Some(image) = finish(session, frozen, selected, Output::Save) {
-                return Next::Thumbnail(image, selected);
-            }
+            return Next::Deliver(selected, Output::Save, Instant::now());
         }
         OverlayEvent::SaveAs(selected) => {
             session.last_selection.set(Some(selected));
@@ -404,39 +421,83 @@ fn on_overlay_event(
     Next::Nothing
 }
 
+/// What a delivered capture leads to: its thumbnail, for the `selected` region.
+fn thumbnail_of(
+    session: &Rc<Session>,
+    selected: RECT,
+    defer: &Rc<Defer>,
+    pass_on: &Rc<PassOn>,
+) -> Box<dyn FnOnce(Arc<RgbaImage>)> {
+    let session = Rc::clone(session);
+    let defer = Rc::clone(defer);
+    let pass_on = Rc::clone(pass_on);
+    Box::new(move |image| thumbnail::show(&session, image, selected, &defer, &pass_on))
+}
+
 // The selection becomes a document with nothing drawn on it, so the overlay delivers through
-// the same path as the editor. The image delivered, for the thumbnail.
+// the same path as the editor. The flatten, encodings and file write run on a worker; the
+// clipboard write lands on this thread, after every delivery asked for before it, and then
+// `then` gets the image delivered. `asked` is when the user chose Copy or Save.
 fn finish(
-    session: &Session,
+    session: &Rc<Session>,
     captures: &[MonitorImage],
     selected: RECT,
     output: Output,
-) -> Option<Arc<RgbaImage>> {
+    asked: Instant,
+    offload: &Offload,
+    then: Box<dyn FnOnce(Arc<RgbaImage>)>,
+) {
     let started = Instant::now();
     let image = match region(captures, selected) {
         Ok(image) => Arc::new(image),
         Err(error) => {
             session.warn(Warning::Failed("The capture did not finish", &error));
-            return None;
+            return;
         }
     };
-    match deliver(
-        output,
-        &Document::new(Arc::clone(&image)),
-        &session.saving_settings(),
-        session.policy.saving(),
-        &|event, error| session.log_failure("delivery", event, error),
-    ) {
-        Ok(Delivered::Copied) => {
-            session.perf(|_| format!("copy copied_ms={}", started.elapsed().as_millis()));
-        }
-        Ok(Delivered::Saved(_)) => {}
-        Err(error) => {
-            session.warn(Warning::Refused(&error));
-            return None;
-        }
-    }
-    Some(image)
+    let document = Document::new(Arc::clone(&image));
+    let settings = session.saving_settings();
+    let saving = session.policy.saving().clone();
+    let place = session.landings.ask();
+    let landing = Rc::clone(session);
+    // Time this thread spends on the delivery, set against `asked` in the copy line.
+    let before_worker = started.elapsed();
+    offload(
+        Box::new(move || {
+            let logged = RefCell::new(Vec::new());
+            let log = |event, error: &_| logged.borrow_mut().push(failure_line(event, error));
+            let ready = prepare(output, &document, &settings, &saving, &log);
+            (ready, logged.into_inner())
+        }),
+        Box::new(move |(ready, logged)| {
+            let session = Rc::clone(&landing);
+            landing.landings.arrived(
+                place,
+                Box::new(move || {
+                    let landing_started = Instant::now();
+                    for line in logged {
+                        session.log_line("delivery", |_| line);
+                    }
+                    let log = |event, error: &_| session.log_failure("delivery", event, error);
+                    match ready.and_then(|ready| land(ready, &log)) {
+                        Ok(Delivered::Copied) => {
+                            let on_this_thread = before_worker + landing_started.elapsed();
+                            session.perf(|_| {
+                                format!(
+                                    "copy copied_ms={} ui_ms={}",
+                                    asked.elapsed().as_millis(),
+                                    on_this_thread.as_millis()
+                                )
+                            });
+                            then(image);
+                        }
+                        Ok(Delivered::Saved(_)) => then(image),
+                        Err(error) => session.warn(Warning::Refused(&error)),
+                    }
+                }),
+            );
+        }),
+    );
 }
 
 #[cfg(test)]
