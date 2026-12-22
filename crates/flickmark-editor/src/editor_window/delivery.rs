@@ -158,13 +158,12 @@ pub fn ask_save_path<L: Fn(&'static str) + 'static>(
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::sync::Arc;
 
-    use flickmark_core::{KeyAction, RgbaImage};
+    use flickmark_core::KeyAction;
     use gpui::TestAppContext;
 
     use super::*;
-    use crate::theme::WindowSurface;
+    use crate::editor_window::editor_on;
 
     #[gpui::test]
     fn a_copy_says_it_copied_only_once_it_has_landed(cx: &mut TestAppContext) {
@@ -175,19 +174,7 @@ mod tests {
             || Err(DeliveryError::NoSaveDialog),
             |_, _| Err(DeliveryError::NoSaveDialog),
         );
-        let capture = RgbaImage::new(64, 48, vec![255; 64 * 48 * 4]).unwrap();
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            EditorView::new(
-                Document::new(Arc::new(capture)),
-                None,
-                Some(outputs),
-                Rc::new(|_| None),
-                Rc::new(|_| {}),
-                WindowSurface::Solid,
-                window,
-                cx,
-            )
-        });
+        let (view, cx) = editor_on(cx, Some(outputs));
         let notice =
             |cx: &mut gpui::VisualTestContext| view.read_with(cx, |view, _| view.notice.clone());
         for _ in 0..2 {

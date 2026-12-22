@@ -355,30 +355,16 @@ impl EditorView {
 mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
-    use std::sync::Arc;
 
-    use flickmark_core::{Document, RgbaImage};
     use gpui::{TestAppContext, px};
 
     use super::*;
+    use crate::editor_window::editor_on;
     use crate::placement::Placement;
-    use crate::theme::WindowSurface;
 
     #[gpui::test]
     fn a_scroll_redraws_only_when_it_moves_the_image(cx: &mut TestAppContext) {
-        let capture = RgbaImage::new(64, 48, vec![255; 64 * 48 * 4]).unwrap();
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            EditorView::new(
-                Document::new(Arc::new(capture)),
-                None,
-                None,
-                Rc::new(|_| None),
-                Rc::new(|_| {}),
-                WindowSurface::Solid,
-                window,
-                cx,
-            )
-        });
+        let (view, cx) = editor_on(cx, None);
         let notifies = Rc::new(Cell::new(0));
         let counted = Rc::clone(&notifies);
         let _counting =
@@ -414,19 +400,7 @@ mod tests {
 
     #[gpui::test]
     fn a_zoom_redraws_only_when_it_changes_the_scale(cx: &mut TestAppContext) {
-        let capture = RgbaImage::new(64, 48, vec![255; 64 * 48 * 4]).unwrap();
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            EditorView::new(
-                Document::new(Arc::new(capture)),
-                None,
-                None,
-                Rc::new(|_| None),
-                Rc::new(|_| {}),
-                WindowSurface::Solid,
-                window,
-                cx,
-            )
-        });
+        let (view, cx) = editor_on(cx, None);
         let notifies = Rc::new(Cell::new(0));
         let counted = Rc::clone(&notifies);
         let _counting =

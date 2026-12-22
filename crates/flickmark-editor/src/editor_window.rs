@@ -755,3 +755,26 @@ impl Render for EditorView {
             }))
     }
 }
+
+/// An editor on a plain 64 by 48 capture, in a window on GPUI's test platform, sending its
+/// Copy and Save to `outputs`.
+#[cfg(test)]
+fn editor_on(
+    cx: &mut gpui::TestAppContext,
+    outputs: Option<Outputs>,
+) -> (gpui::Entity<EditorView>, &mut gpui::VisualTestContext) {
+    let capture = flickmark_core::RgbaImage::new(64, 48, vec![255; 64 * 48 * 4])
+        .expect("the capture's bytes match its size");
+    cx.add_window_view(|window, cx| {
+        EditorView::new(
+            Document::new(Arc::new(capture)),
+            None,
+            outputs,
+            Rc::new(|_| None),
+            Rc::new(|_| {}),
+            WindowSurface::Solid,
+            window,
+            cx,
+        )
+    })
+}
