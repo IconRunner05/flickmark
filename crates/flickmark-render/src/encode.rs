@@ -1,6 +1,5 @@
 use std::io::Write;
 
-use flickmark_core::RgbaImage;
 use image::ExtendedColorType;
 use image::ImageEncoder;
 use image::codecs::jpeg::JpegEncoder;
@@ -52,21 +51,23 @@ pub fn encode(flattened: &Flattened, format: Format) -> Result<Vec<u8>, Error> {
                 .map_err(Error::Encode)?;
         }
         Format::Bmp => {
-            let too_large = || Error::TooLarge { width, height };
-            let file_size = u32::try_from(pixels.len())
+            let bitmap_size = clipboard_bitmap_size(flattened)?;
+            let file_size = u32::try_from(bitmap_size)
                 .ok()
-                .and_then(|length| length.checked_add(FILE_HEADER_SIZE + INFO_HEADER_SIZE))
-                .ok_or_else(too_large)?;
-            bytes.reserve_exact(file_size as usize);
-            bytes.extend(b"BM");
-            bytes.extend(file_size.to_le_bytes());
-            bytes.extend([0; 4]);
-            bytes.extend((FILE_HEADER_SIZE + INFO_HEADER_SIZE).to_le_bytes());
-            clipboard_bitmap(image, &mut bytes)?;
+                .and_then(|size| size.checked_add(FILE_HEADER_SIZE))
+                .ok_or(Error::TooLarge { width, height })?;
+            bytes = vec![0; file_size as usize];
+            let (file_header, bitmap) = bytes.split_at_mut(FILE_HEADER_SIZE as usize);
+            let mut file_header = Fields(file_header);
+            file_header.put(b"BM");
+            file_header.put(&file_size.to_le_bytes());
+            file_header.put(&[0; 4]);
+            file_header.put(&(FILE_HEADER_SIZE + INFO_HEADER_SIZE).to_le_bytes());
+            write_clipboard_bitmap(flattened, bitmap)?;
         }
         Format::ClipboardBitmap => {
-            bytes.reserve_exact(INFO_HEADER_SIZE as usize + pixels.len());
-            clipboard_bitmap(image, &mut bytes)?;
+            bytes = vec![0; clipboard_bitmap_size(flattened)?];
+            write_clipboard_bitmap(flattened, &mut bytes)?;
         }
     }
     Ok(bytes)
@@ -102,41 +103,88 @@ const BI_BITFIELDS: u32 = 3;
 const LCS_SRGB: u32 = u32::from_be_bytes(*b"sRGB");
 const LCS_GM_IMAGES: u32 = 4;
 
-/// Appends to `bytes` a BITMAPV5HEADER, then 32-bit BGRA rows bottom-up, every pixel opaque.
-/// Layout: <https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapv5header>
-fn clipboard_bitmap(image: &RgbaImage, bytes: &mut Vec<u8>) -> Result<(), Error> {
+/// How many bytes [`write_clipboard_bitmap`] writes for `flattened`.
+///
+/// # Errors
+///
+/// [`Error::TooLarge`] if the image is too large for a bitmap header.
+pub fn clipboard_bitmap_size(flattened: &Flattened) -> Result<usize, Error> {
+    Ok(INFO_HEADER_SIZE as usize + bitmap_pixel_bytes(flattened)? as usize)
+}
+
+/// How many bytes the rows of `flattened`'s bitmap take, when its header can hold the image.
+fn bitmap_pixel_bytes(flattened: &Flattened) -> Result<u32, Error> {
+    let image = flattened.image();
     let too_large = || Error::TooLarge {
         width: image.width(),
         height: image.height(),
     };
-    let width = i32::try_from(image.width()).map_err(|_| too_large())?;
-    let height = i32::try_from(image.height()).map_err(|_| too_large())?;
-    let image_size = u32::try_from(image.pixels().len()).map_err(|_| too_large())?;
+    i32::try_from(image.width()).map_err(|_| too_large())?;
+    i32::try_from(image.height()).map_err(|_| too_large())?;
+    u32::try_from(image.pixels().len())
+        .ok()
+        .filter(|length| length.checked_add(INFO_HEADER_SIZE).is_some())
+        .ok_or_else(too_large)
+}
 
-    bytes.extend(INFO_HEADER_SIZE.to_le_bytes());
-    bytes.extend(width.to_le_bytes());
-    bytes.extend(height.to_le_bytes());
-    bytes.extend(1_u16.to_le_bytes());
-    bytes.extend(32_u16.to_le_bytes());
-    bytes.extend(BI_BITFIELDS.to_le_bytes());
-    bytes.extend(image_size.to_le_bytes());
-    bytes.extend([0; 16]);
+/// Writes `flattened` into `bytes` as a packed `CF_DIBV5`: a BITMAPV5HEADER, then 32-bit BGRA
+/// rows bottom-up, every pixel opaque over white.
+/// Layout: <https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapv5header>
+///
+/// # Errors
+///
+/// [`Error::TooLarge`] if the image is too large for a bitmap header.
+///
+/// # Panics
+///
+/// If `bytes` is not [`clipboard_bitmap_size`] long.
+pub fn write_clipboard_bitmap(flattened: &Flattened, bytes: &mut [u8]) -> Result<(), Error> {
+    let pixel_bytes = bitmap_pixel_bytes(flattened)?;
+    assert_eq!(
+        bytes.len(),
+        INFO_HEADER_SIZE as usize + pixel_bytes as usize,
+        "the slice is clipboard_bitmap_size long"
+    );
+    let image = flattened.image();
+    let (header, rows) = bytes.split_at_mut(INFO_HEADER_SIZE as usize);
+    let mut header = Fields(header);
+    header.put(&INFO_HEADER_SIZE.to_le_bytes());
+    header.put(&image.width().to_le_bytes());
+    header.put(&image.height().to_le_bytes());
+    header.put(&1_u16.to_le_bytes());
+    header.put(&32_u16.to_le_bytes());
+    header.put(&BI_BITFIELDS.to_le_bytes());
+    header.put(&pixel_bytes.to_le_bytes());
+    header.put(&[0; 16]);
     for mask in [0x00FF_0000_u32, 0x0000_FF00, 0x0000_00FF, 0xFF00_0000] {
-        bytes.extend(mask.to_le_bytes());
+        header.put(&mask.to_le_bytes());
     }
-    bytes.extend(LCS_SRGB.to_le_bytes());
-    bytes.extend([0; 36 + 12]);
-    bytes.extend(LCS_GM_IMAGES.to_le_bytes());
-    bytes.extend([0; 12]);
+    header.put(&LCS_SRGB.to_le_bytes());
+    header.put(&[0; 36 + 12]);
+    header.put(&LCS_GM_IMAGES.to_le_bytes());
+    header.put(&[0; 12]);
 
     let row_length = image.width() as usize * 4;
-    for row in image.pixels().chunks_exact(row_length).rev() {
-        for &pixel in row.as_chunks::<4>().0 {
-            let [r, g, b] = over_white(pixel);
-            bytes.extend([b, g, r, 255]);
+    let from = image.pixels().chunks_exact(row_length).rev();
+    for (to, from) in rows.chunks_exact_mut(row_length).zip(from) {
+        let to = to.as_chunks_mut::<4>().0;
+        for (to, &from) in to.iter_mut().zip(from.as_chunks::<4>().0) {
+            let [r, g, b] = over_white(from);
+            *to = [b, g, r, 255];
         }
     }
     Ok(())
+}
+
+/// A header being filled in field by field, from its start.
+struct Fields<'a>(&'a mut [u8]);
+
+impl Fields<'_> {
+    fn put(&mut self, field: &[u8]) {
+        let (to, rest) = std::mem::take(&mut self.0).split_at_mut(field.len());
+        to.copy_from_slice(field);
+        self.0 = rest;
+    }
 }
 
 /// A straight RGBA pixel laid over opaque white.
@@ -153,6 +201,7 @@ fn over_white([r, g, b, a]: [u8; 4]) -> [u8; 3] {
 
 #[cfg(test)]
 mod tests {
+    use flickmark_core::RgbaImage;
     use image::ImageFormat;
 
     use super::*;
@@ -252,6 +301,31 @@ mod tests {
             [3, 2, 1, 255, 20, 10, 200, 255],
             "bottom row first, BGRA"
         );
+    }
+
+    #[test]
+    fn a_clipboard_bitmap_written_into_its_own_slice_is_the_bitmap_copy_always_made() {
+        const BEFORE: [u8; 148] = [
+            124, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 1, 0, 32, 0, 3, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0, 0, 0,
+            255, 66, 71, 82, 115, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 108, 199, 170, 255, 95, 170, 188, 255, 82, 137,
+            212, 255, 155, 255, 155, 255, 138, 241, 154, 255, 123, 222, 159, 255,
+        ];
+        let flattened = Flattened::fixture(sample());
+        let mut slice = vec![7; clipboard_bitmap_size(&flattened).unwrap()];
+        write_clipboard_bitmap(&flattened, &mut slice).unwrap();
+        assert_eq!(slice, BEFORE);
+        assert_eq!(encode(&flattened, Format::ClipboardBitmap).unwrap(), BEFORE);
+    }
+
+    #[test]
+    #[should_panic(expected = "the slice is clipboard_bitmap_size long")]
+    fn a_clipboard_bitmap_is_never_written_into_a_slice_of_another_size() {
+        let flattened = Flattened::fixture(sample());
+        let mut slice = vec![0; clipboard_bitmap_size(&flattened).unwrap() + 1];
+        write_clipboard_bitmap(&flattened, &mut slice).unwrap();
     }
 
     #[test]

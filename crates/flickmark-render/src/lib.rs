@@ -16,7 +16,7 @@ mod thumbnail;
 use flickmark_core::{ImageError, RectF, ShapeId};
 
 pub use border::shape_border;
-pub use encode::{Format, encode};
+pub use encode::{Format, clipboard_bitmap_size, encode, write_clipboard_bitmap};
 pub use flatten::{Flattened, flatten};
 pub use gamma::TEXT_GAMMA_RATIOS;
 pub use highlight::highlighted;
