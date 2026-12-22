@@ -18,7 +18,7 @@ use flickmark_editor::{App, EditorWindow, Outputs};
 use flickmark_win::accessibility::{
     ControlKind, Element, controls_in_own_windows, drag, point_in, wait_for_container,
 };
-use flickmark_win::capture::{BgraFrame, MonitorImage, RECT};
+use flickmark_win::capture::{BgraFrame, MonitorImage, RECT, monitor_of};
 use flickmark_win::overlay::{Opening, Overlay, OverlayEvent};
 
 /// How long a check waits for the editor: a debug build on a cold runner can take seconds to
@@ -53,6 +53,35 @@ pub fn finish(test: &str, verdict: Result<(), String>) -> ! {
 pub fn grey(width: u32, height: u32) -> RgbaImage {
     RgbaImage::new(width, height, vec![128; (width * height * 4) as usize])
         .expect("a grey image's bytes match its size")
+}
+
+/// The primary monitor, where an editor opened with no monitor is centred.
+pub fn primary() -> Monitor {
+    monitor_of(RECT {
+        left: 0,
+        top: 0,
+        right: 1,
+        bottom: 1,
+    })
+    .expect("the primary monitor reads")
+}
+
+/// `length` pixels at 100% in the primary monitor's device pixels.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "a length on a screen, scaled by at most 5"
+)]
+pub fn at_primary_scale(length: u32) -> u32 {
+    (length as f32 * primary().scale).round() as u32
+}
+
+/// A mid-grey image of `width` x `height` pixels at 100%, scaled to the primary monitor's
+/// device pixels, so an editor shows it the same size in device-independent pixels at any
+/// scale.
+pub fn grey_at_primary_scale(width: u32, height: u32) -> RgbaImage {
+    grey(at_primary_scale(width), at_primary_scale(height))
 }
 
 /// Opens an editor on `capture` whose Copy and Save always fail.

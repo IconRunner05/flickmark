@@ -7,7 +7,7 @@
 mod on_screen;
 
 use flickmark_win::accessibility::{ControlKind, Element, drag, point_in};
-use on_screen::{check_editor, click, grey, pick_tool, poll};
+use on_screen::{check_editor, click, grey_at_primary_scale, pick_tool, poll};
 
 const TEST: &str = "the_hue_bar_and_the_shade_square_follow_a_drag";
 const COLOUR: &str = "Colour";
@@ -15,7 +15,7 @@ const HUE: &str = "Hue";
 const SHADE: &str = "Saturation and brightness";
 
 fn main() {
-    check_editor(TEST, grey(1000, 700), |_| {}, drag_both);
+    check_editor(TEST, grey_at_primary_scale(1000, 700), |_| {}, drag_both);
 }
 
 fn drag_both() -> Result<(), String> {

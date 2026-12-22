@@ -7,7 +7,7 @@
 mod on_screen;
 
 use flickmark_win::accessibility::{ControlKind, Element, expand_in_own_windows};
-use on_screen::{check_editor, click, grey, pick_tool, poll};
+use on_screen::{check_editor, click, grey_at_primary_scale, pick_tool, poll};
 
 const TEST: &str = "expand_and_collapse_open_and_close_the_editor_popups";
 const COLOUR: &str = "Colour";
@@ -16,7 +16,7 @@ const MORE: &str = "More";
 const MORE_ROW: &str = "Save As";
 
 fn main() {
-    check_editor(TEST, grey(1000, 700), |_| {}, check_popups);
+    check_editor(TEST, grey_at_primary_scale(1000, 700), |_| {}, check_popups);
 }
 
 fn check_popups() -> Result<(), String> {
