@@ -23,8 +23,12 @@ pub(super) type Defer = dyn Fn(Duration, Box<dyn FnOnce()>);
 pub(super) type PassOn = dyn Fn(RgbaImage, Handoff);
 /// A delivery made ready on a worker, with the failure lines it would have logged.
 pub(super) type Prepared = (Result<Ready, DeliveryError>, Vec<String>);
+/// A delivery's work for a worker thread.
+pub(super) type Work = Box<dyn FnOnce() -> Prepared + Send>;
+/// What GPUI's thread does with a delivery once its work is done.
+pub(super) type Landing = Box<dyn FnOnce(Prepared)>;
 /// Runs the first job on a worker thread, then the second with its result on GPUI's thread.
-pub(super) type Offload = dyn Fn(Box<dyn FnOnce() -> Prepared + Send>, Box<dyn FnOnce(Prepared)>);
+pub(super) type Offload = dyn Fn(Work, Landing);
 
 /// Where the overlay hands a selection on to GPUI: the editor, or the Save As dialog
 /// once the overlay has closed.
@@ -475,12 +479,45 @@ fn finish(
         }
     };
     let document = Document::new(Arc::clone(&image));
-    let settings = session.saving_settings();
-    let saving = session.policy.saving().clone();
-    let place = session.landings.ask();
     let landing = Rc::clone(session);
     // Time this thread spends on the delivery, set against `asked` in the copy line.
     let before_worker = started.elapsed();
+    deliver_on_worker(
+        session,
+        offload,
+        output,
+        document,
+        Box::new(move |delivered, landing_started| match delivered {
+            Ok(Delivered::Copied) => {
+                let on_this_thread = before_worker + landing_started.elapsed();
+                landing.perf(|_| {
+                    format!(
+                        "copy copied_ms={} ui_ms={}",
+                        asked.elapsed().as_millis(),
+                        on_this_thread.as_millis()
+                    )
+                });
+                then(image);
+            }
+            Ok(Delivered::Saved(_)) => then(image),
+            Err(error) => landing.warn(Warning::Refused(&error)),
+        }),
+    );
+}
+
+/// Makes `output` of `document` ready on a worker, then lands it on this thread after every
+/// delivery asked for before it, and gives `landed` the outcome and when its landing began.
+pub(super) fn deliver_on_worker(
+    session: &Rc<Session>,
+    offload: &Offload,
+    output: Output,
+    document: Document,
+    landed: Box<dyn FnOnce(Result<Delivered, DeliveryError>, Instant)>,
+) {
+    let settings = session.saving_settings();
+    let saving = session.policy.saving().clone();
+    let place = session.delivery_order.ask();
+    let landing = Rc::clone(session);
     offload(
         Box::new(move || {
             let logged = RefCell::new(Vec::new());
@@ -490,7 +527,7 @@ fn finish(
         }),
         Box::new(move |(ready, logged)| {
             let session = Rc::clone(&landing);
-            landing.landings.arrived(
+            landing.delivery_order.arrived(
                 place,
                 Box::new(move || {
                     let landing_started = Instant::now();
@@ -498,21 +535,7 @@ fn finish(
                         session.log_line("delivery", |_| line);
                     }
                     let log = |event, error: &_| session.log_failure("delivery", event, error);
-                    match ready.and_then(|ready| land(ready, &log)) {
-                        Ok(Delivered::Copied) => {
-                            let on_this_thread = before_worker + landing_started.elapsed();
-                            session.perf(|_| {
-                                format!(
-                                    "copy copied_ms={} ui_ms={}",
-                                    asked.elapsed().as_millis(),
-                                    on_this_thread.as_millis()
-                                )
-                            });
-                            then(image);
-                        }
-                        Ok(Delivered::Saved(_)) => then(image),
-                        Err(error) => session.warn(Warning::Refused(&error)),
-                    }
+                    landed(ready.and_then(|ready| land(ready, &log)), landing_started);
                 }),
             );
         }),

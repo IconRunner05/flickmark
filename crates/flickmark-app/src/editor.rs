@@ -6,8 +6,9 @@ use flickmark_core::{Delivered, DeliveryError, Document, Output, RgbaImage};
 use flickmark_editor::Landed;
 use flickmark_win::capture::{RECT, monitor_of};
 
-use crate::delivery::{deliver, save_as_start, save_to};
-use crate::{Session, Warning, to_front};
+use crate::capture::{Offload, deliver_on_worker};
+use crate::delivery::{save_as_start, save_to};
+use crate::{Session, Warning, offloader, to_front};
 
 /// Opens `image`, captured from `from`, in the editor on that monitor, or says in
 /// the tray why it could not. A monitor Windows cannot describe leaves the primary display.
@@ -25,7 +26,7 @@ pub(super) fn open_editor(
         image,
         monitor,
         flickmark_editor::Outputs::new(
-            editor_deliver(session),
+            editor_deliver(session, Rc::new(offloader(cx.to_async()))),
             editor_save_as_start(session),
             editor_save_to(session),
         ),
@@ -55,24 +56,38 @@ pub(super) fn open_editor(
     }
 }
 
-/// The editor's Copy and Save deliver as the overlay does.
-fn editor_deliver(session: &Rc<Session>) -> impl Fn(Output, &Document, Landed) + 'static {
+/// The editor's Copy and Save deliver as the overlay does: made ready on a worker, landed on
+/// GPUI's thread in the order they were asked for.
+fn editor_deliver(
+    session: &Rc<Session>,
+    offload: Rc<Offload>,
+) -> impl Fn(Output, &Document, Landed) + 'static {
     let session = Rc::clone(session);
     move |output, document, landed| {
         let asked = Instant::now();
-        let delivered = deliver(
+        let timing = Rc::clone(&session);
+        let document = document.clone();
+        // Time this thread spends on the delivery, set against `asked` in the copy line.
+        let before_worker = asked.elapsed();
+        deliver_on_worker(
+            &session,
+            &*offload,
             output,
             document,
-            &session.saving_settings(),
-            session.policy.saving(),
-            &|event, error| session.log_failure("delivery", event, error),
+            Box::new(move |delivered, landing_started| {
+                if let Ok(Delivered::Copied) = delivered {
+                    let on_this_thread = before_worker + landing_started.elapsed();
+                    timing.perf(|_| {
+                        format!(
+                            "editor_copy copied_ms={} ui_ms={}",
+                            asked.elapsed().as_millis(),
+                            on_this_thread.as_millis()
+                        )
+                    });
+                }
+                landed(delivered);
+            }),
         );
-        if let Ok(Delivered::Copied) = delivered {
-            // All of the copy runs on this thread.
-            let copied = asked.elapsed().as_millis();
-            session.perf(|_| format!("editor_copy copied_ms={copied} ui_ms={copied}"));
-        }
-        landed(delivered);
     }
 }
 
@@ -109,5 +124,50 @@ fn editor_first_frame(session: &Rc<Session>) -> impl FnOnce(Instant) + 'static {
                 (shown - opened).as_millis()
             )
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::capture::{Landing, Work};
+    use crate::tests::{events_logged, logging_session};
+
+    #[test]
+    fn an_editor_delivery_runs_its_work_off_this_thread_and_lands_only_after_it() {
+        let (session, folder) = logging_session("editor-delivery");
+        let handed: Rc<RefCell<Vec<(Work, Landing)>>> = Rc::default();
+        let holding = Rc::clone(&handed);
+        let offload: Rc<Offload> =
+            Rc::new(move |work, landing| holding.borrow_mut().push((work, landing)));
+        let outcome = Rc::new(RefCell::new(None));
+        let into = Rc::clone(&outcome);
+        let image = RgbaImage::new(4, 4, vec![128; 4 * 4 * 4]).expect("a 4x4 image");
+        editor_deliver(&session, offload)(
+            Output::Copy,
+            &Document::new(Arc::new(image)),
+            Box::new(move |delivered| *into.borrow_mut() = Some(delivered)),
+        );
+        assert!(
+            outcome.borrow().is_none(),
+            "the copy landed before its work ran"
+        );
+        let (work, landing) = handed
+            .borrow_mut()
+            .pop()
+            .expect("the copy's work is handed to a worker");
+        landing(
+            std::thread::spawn(work)
+                .join()
+                .expect("the work does not panic"),
+        );
+        assert!(
+            outcome.borrow().is_some(),
+            "the copy did not land once its work ran"
+        );
+        drop(events_logged(session, &folder));
     }
 }

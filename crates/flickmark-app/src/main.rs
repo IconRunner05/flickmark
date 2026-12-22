@@ -42,7 +42,7 @@ mod settings_window;
 mod spelling;
 mod thumbnail;
 
-use capture::{Handoff, Prepared, Shot, capture};
+use capture::{Handoff, Landing, Shot, Work, capture};
 use delivery::{save_as_start, save_to};
 use editor::open_editor;
 use memory::IDLE_SAMPLE;
@@ -120,6 +120,14 @@ fn tell_user(text: &str) {
     }
 }
 
+/// Runs a delivery's work on GPUI's background executor, then its landing on GPUI's thread.
+fn offloader(app: AsyncApp) -> impl Fn(Work, Landing) + 'static {
+    move |work, landed| {
+        let prepared = app.background_executor().spawn(async move { work() });
+        app.spawn(async move |_| landed(prepared.await)).detach();
+    }
+}
+
 fn on_tray_request(app: &AsyncApp, session: Rc<Session>, request: Request) {
     // The overlay time counts from here, inside the tray's handling of the hotkey message.
     let asked = Instant::now();
@@ -133,12 +141,7 @@ fn on_tray_request(app: &AsyncApp, session: Rc<Session>, request: Request) {
             })
             .detach();
     };
-    let worker = app.clone();
-    let offload = move |work: Box<dyn FnOnce() -> Prepared + Send>,
-                        landed: Box<dyn FnOnce(Prepared)>| {
-        let prepared = worker.background_executor().spawn(async move { work() });
-        worker.spawn(async move |_| landed(prepared.await)).detach();
-    };
+    let offload = offloader(app.clone());
     let quitter = app.clone();
     let opener = app.clone();
     let editing = Rc::clone(&session);
@@ -171,7 +174,7 @@ fn on_tray_request(app: &AsyncApp, session: Rc<Session>, request: Request) {
                 Request::Exit => {
                     // A Save or copy asked for before Exit still lands, and a Save leaves no
                     // partial file behind.
-                    return session.landings.once_all_landed(Box::new(move || {
+                    return session.delivery_order.once_all_landed(Box::new(move || {
                         quitter
                             .spawn(async move |cx| cx.update(|cx| cx.quit()))
                             .detach();
@@ -362,7 +365,7 @@ struct Session {
     /// The capture devices kept from one capture to the next.
     devices: RefCell<Devices>,
     /// Copies and saves made ready on a worker, landed here in the order they were asked for.
-    landings: delivery::Landings,
+    delivery_order: delivery::DeliveryOrder,
     /// Shortcuts the user has been told another program holds, so each is said once a run.
     shortcuts_told: RefCell<BTreeSet<String>>,
     /// Open only under `--log`. Shared with the tray's callback, which can outlive the
@@ -385,7 +388,7 @@ impl Session {
             thumbnails_shown: Cell::new(0),
             last_selection: Cell::new(None),
             captures_started: Cell::new(0),
-            landings: delivery::Landings::default(),
+            delivery_order: delivery::DeliveryOrder::default(),
             devices: RefCell::new(Devices::default()),
             log,
         }

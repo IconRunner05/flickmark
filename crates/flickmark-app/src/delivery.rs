@@ -95,14 +95,14 @@ pub(crate) fn land(ready: Ready, log: LogFailure) -> Result<Delivered, DeliveryE
 /// Deliveries finished on a worker, landed on the UI thread in the order they were asked
 /// for, so a later capture's copy never lands under an earlier one's.
 #[derive(Default)]
-pub(crate) struct Landings {
+pub(crate) struct DeliveryOrder {
     asked: Cell<u64>,
     landed: Cell<u64>,
     waiting: RefCell<BTreeMap<u64, Box<dyn FnOnce()>>>,
     once_all_landed: RefCell<Option<Box<dyn FnOnce()>>>,
 }
 
-impl Landings {
+impl DeliveryOrder {
     /// The place in line of a delivery being asked for now.
     pub(crate) fn ask(&self) -> u64 {
         let place = self.asked.get();
@@ -318,12 +318,12 @@ mod tests {
 
     #[test]
     fn deliveries_land_in_the_order_they_were_asked_for_whatever_order_they_finish_in() {
-        let landings = Landings::default();
+        let delivery_order = DeliveryOrder::default();
         let landed = std::rc::Rc::new(RefCell::new(Vec::new()));
-        let places: Vec<u64> = (0..3).map(|_| landings.ask()).collect();
+        let places: Vec<u64> = (0..3).map(|_| delivery_order.ask()).collect();
         for place in [places[2], places[0], places[1]] {
             let into = std::rc::Rc::clone(&landed);
-            landings.arrived(place, Box::new(move || into.borrow_mut().push(place)));
+            delivery_order.arrived(place, Box::new(move || into.borrow_mut().push(place)));
             if place == places[2] {
                 assert!(
                     landed.borrow().is_empty(),
@@ -336,17 +336,17 @@ mod tests {
 
     #[test]
     fn what_waits_for_every_delivery_runs_only_once_the_last_one_lands() {
-        let landings = Landings::default();
+        let delivery_order = DeliveryOrder::default();
         let ran = std::rc::Rc::new(Cell::new(0));
         let counted = std::rc::Rc::clone(&ran);
-        let places: Vec<u64> = (0..2).map(|_| landings.ask()).collect();
-        landings.once_all_landed(Box::new(move || counted.set(counted.get() + 1)));
-        landings.arrived(places[1], Box::new(|| {}));
+        let places: Vec<u64> = (0..2).map(|_| delivery_order.ask()).collect();
+        delivery_order.once_all_landed(Box::new(move || counted.set(counted.get() + 1)));
+        delivery_order.arrived(places[1], Box::new(|| {}));
         assert_eq!(ran.get(), 0, "it ran with the first delivery still out");
-        landings.arrived(places[0], Box::new(|| {}));
+        delivery_order.arrived(places[0], Box::new(|| {}));
         assert_eq!(ran.get(), 1, "it did not run once both had landed");
         let counted = std::rc::Rc::clone(&ran);
-        landings.once_all_landed(Box::new(move || counted.set(counted.get() + 1)));
+        delivery_order.once_all_landed(Box::new(move || counted.set(counted.get() + 1)));
         assert_eq!(ran.get(), 2, "with nothing out it did not run at once");
     }
 
