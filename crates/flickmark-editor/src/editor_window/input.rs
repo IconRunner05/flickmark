@@ -262,8 +262,8 @@ impl EditorView {
         self.act(action, window, cx);
     }
 
-    /// Does what a key asks, or a toolbar button that takes the same action.
-    /// Does what `action` asks, and asks for a frame unless it leaves everything as it is.
+    /// Does what a key asks, or a toolbar button that takes the same action, and asks for a
+    /// frame unless it leaves everything as it is.
     pub(super) fn act(&mut self, action: KeyAction, window: &mut Window, cx: &mut Context<Self>) {
         if self.leaves_all_as_is(action, cx) {
             return;
