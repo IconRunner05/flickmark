@@ -57,7 +57,7 @@ pub fn flatten(document: &Document, masks: &TextMasks) -> Result<Flattened, Erro
         width: base.width(),
         height: base.height(),
     };
-    let premultiplied = premultiplied(base.pixels());
+    let premultiplied = premultiplied(base.pixels().to_vec());
     let size = IntSize::from_wh(base.width(), base.height()).ok_or_else(too_large)?;
     let mut pixmap = Pixmap::from_vec(premultiplied, size).ok_or_else(too_large)?;
     let dim = Paint {
@@ -92,32 +92,46 @@ pub fn flatten(document: &Document, masks: &TextMasks) -> Result<Flattened, Erro
             .and_then(|bounds| pixmap.clone_rect(bounds))
             .ok_or(Error::CropOutsideImage(crop))?;
     }
-    RgbaImage::new(pixmap.width(), pixmap.height(), straight(&pixmap))
+    RgbaImage::new(pixmap.width(), pixmap.height(), straight(pixmap))
         .map(Flattened)
         .map_err(Error::Output)
 }
 
-/// Straight RGBA bytes as the premultiplied ones tiny-skia draws on.
-pub(crate) fn premultiplied(straight: &[u8]) -> Vec<u8> {
-    straight
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|&[r, g, b, a]| {
-            let pixel = ColorU8::from_rgba(r, g, b, a).premultiply();
-            [pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()]
-        })
-        .collect()
+/// Straight RGBA bytes made premultiplied, as tiny-skia draws on, in place.
+pub(crate) fn premultiplied(mut pixels: Vec<u8>) -> Vec<u8> {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        let [r, g, b, a] = *pixel;
+        // An opaque pixel, as most of a capture is, reads the same either way.
+        if a == u8::MAX {
+            continue;
+        }
+        let premultiplied = ColorU8::from_rgba(r, g, b, a).premultiply();
+        *pixel = [
+            premultiplied.red(),
+            premultiplied.green(),
+            premultiplied.blue(),
+            premultiplied.alpha(),
+        ];
+    }
+    pixels
 }
 
-/// `pixmap`'s pixels as straight RGBA bytes.
-pub(crate) fn straight(pixmap: &Pixmap) -> Vec<u8> {
-    let mut bytes = vec![0; pixmap.pixels().len() * 4];
-    for (bytes, pixel) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(pixmap.pixels()) {
-        // Most of a patch is clear, and a clear pixel is already all zeros here.
-        if pixel.alpha() != 0 {
-            let pixel = pixel.demultiply();
-            *bytes = [pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()];
+/// `pixmap`'s pixels as straight RGBA bytes, in its own buffer.
+pub(crate) fn straight(pixmap: Pixmap) -> Vec<u8> {
+    let mut bytes = pixmap.take();
+    for pixel in bytes.as_chunks_mut::<4>().0 {
+        let [r, g, b, a] = *pixel;
+        // Clear and opaque pixels read the same either way, and most pixels are one or the other.
+        if a != 0 && a != u8::MAX {
+            let straight = PremultipliedColorU8::from_rgba(r, g, b, a)
+                .expect("tiny-skia keeps every colour channel at or under its alpha")
+                .demultiply();
+            *pixel = [
+                straight.red(),
+                straight.green(),
+                straight.blue(),
+                straight.alpha(),
+            ];
         }
     }
     bytes
@@ -180,7 +194,7 @@ impl Covered {
             .collect::<Vec<_>>()
             .concat();
         let size = IntSize::from_wh(width, height).ok_or_else(too_large)?;
-        let pixmap = Pixmap::from_vec(premultiplied(&covered), size).ok_or_else(too_large)?;
+        let pixmap = Pixmap::from_vec(premultiplied(covered), size).ok_or_else(too_large)?;
         Ok(Some(Self {
             left: columns.start,
             top: rows.start,
@@ -210,7 +224,7 @@ impl Covered {
         let pixels = RgbaImage::new(
             self.pixmap.width(),
             self.pixmap.height(),
-            straight(&self.pixmap),
+            straight(self.pixmap),
         )
         .map_err(Error::Output)?;
         Ok(Patch {
@@ -571,6 +585,14 @@ mod tests {
                 .clone(),
             &**history.document().base()
         );
+    }
+
+    #[test]
+    fn a_patch_gives_a_partly_transparent_pixel_back_as_straight_rgba() {
+        let mut pixmap = Pixmap::new(2, 1).unwrap();
+        pixmap.pixels_mut()[1] = PremultipliedColorU8::from_rgba(2, 3, 5, 40).unwrap();
+        let patch = crate::patch::drawn_patch(&pixmap).unwrap().unwrap();
+        assert_eq!(patch.pixels.pixels(), [13, 19, 32, 40]);
     }
 
     #[test]

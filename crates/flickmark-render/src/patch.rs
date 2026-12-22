@@ -238,7 +238,7 @@ pub(crate) fn drawn_patch(pixmap: &Pixmap) -> Result<Option<Patch>, Error> {
         return Ok(None);
     };
     let pixels =
-        RgbaImage::new(patch.width(), patch.height(), straight(&patch)).map_err(Error::Output)?;
+        RgbaImage::new(patch.width(), patch.height(), straight(patch)).map_err(Error::Output)?;
     Ok(Some(Patch {
         left: bounds.x().unsigned_abs(),
         top: bounds.y().unsigned_abs(),
