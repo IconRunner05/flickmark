@@ -174,16 +174,6 @@ impl Placement {
         }
     }
 
-    /// Where the part of `area`, in image pixels, that a canvas of `room` shows lies on that
-    /// canvas: what the image's card backs, so the window shows round a zoomed-out image.
-    pub(crate) fn covers(self, room: Size<Pixels>, area: RectF) -> Bounds<Pixels> {
-        let shown = self.shows(room, area);
-        Bounds::new(
-            self.corner + point(px(shown.x * self.scale), px(shown.y * self.scale)),
-            size(px(shown.width * self.scale), px(shown.height * self.scale)),
-        )
-    }
-
     /// Moved by `by` on the canvas along each axis on which `area`, in image pixels, runs
     /// past a canvas of `room`, never further past an edge than it already is.
     pub(crate) fn scrolled(self, by: Point<Pixels>, room: Size<Pixels>, area: RectF) -> Self {
@@ -681,27 +671,6 @@ mod tests {
         assert_eq!(back.corner, past_the_edge.corner);
         let inward = past_the_edge.scrolled(point(px(-30.0), px(0.0)), room, area);
         assert_eq!(inward.corner, point(px(70.0), px(50.0)));
-    }
-
-    #[test]
-    fn the_card_backs_only_the_part_of_the_canvas_the_image_covers() {
-        let area = all_of(&image(400, 200));
-        let room = size(px(800.0), px(400.0));
-        let fitted = Placement::fitted(room, area, one_device_pixel(0.5));
-        assert_eq!(
-            fitted.covers(room, area),
-            Bounds::new(point(px(0.0), px(0.0)), room)
-        );
-        let zoomed_out = fitted.zoomed(0.5, point(px(400.0), px(200.0)));
-        assert_eq!(
-            zoomed_out.covers(room, area),
-            Bounds::new(point(px(200.0), px(100.0)), size(px(400.0), px(200.0)))
-        );
-        let zoomed_in = fitted.zoomed(2.0, point(px(0.0), px(0.0)));
-        assert_eq!(
-            zoomed_in.covers(room, area),
-            Bounds::new(point(px(0.0), px(0.0)), room)
-        );
     }
 
     #[test]

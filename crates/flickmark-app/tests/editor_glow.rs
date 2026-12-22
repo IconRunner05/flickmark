@@ -1,9 +1,9 @@
 //! The soft glow round the editor's image card fades without flat bands of one colour, read
 //! from the screen's pixels along a row out of each side of a small dark capture and up a
-//! column through the caption row, and reaches the card's corner, read along a diagonal into
-//! its bottom left corner. Run as for
-//! `accessibility`: GPUI owns the window's thread, and the checks run on a second thread that
-//! ends the process with the verdict.
+//! column through the caption row. It reaches the card's corner, read along a diagonal into
+//! its bottom left corner, and meets the capture with no seam, read at each of its edges. Run
+//! as for `accessibility`: GPUI owns the window's thread, and the checks run on a second thread
+//! that ends the process with the verdict.
 
 #[expect(dead_code, reason = "each test uses part of the harness")]
 mod on_screen;
@@ -23,6 +23,9 @@ const CORNER_READ: i32 = 30;
 /// further out: the glow only darkens towards the card, so more is the window showing through
 /// a gap in it.
 const CORNER_NOISE: u8 = 4;
+/// How far the pixel at the capture's edge may stray from the line the next two out draw. A
+/// strip of window missing its backdrop, or painted twice, there is far further.
+const SEAM_STEP: i16 = 6;
 /// How many pixels further out the corner's pixel is weighed against.
 const CORNER_OUTSIDE: usize = 3;
 
@@ -72,6 +75,31 @@ fn read_the_glow() -> Result<(), String> {
             "the glow leaves the card's corner bare: {at_corner} there against at most \
              {further} just further out"
         ));
+    }
+    let seams = [
+        ("right", lines.across[lines.last + 1..].to_vec()),
+        (
+            "left",
+            lines.across[..lines.first].iter().rev().copied().collect(),
+        ),
+        (
+            "above",
+            lines.down[..lines.top].iter().rev().copied().collect(),
+        ),
+        ("below", lines.down[lines.bottom + 1..].to_vec()),
+    ];
+    for (side, outward) in seams {
+        let [next, then, further, ..] = outward[..] else {
+            return Err(format!("fewer than three pixels {side} of the capture"));
+        };
+        println!("{side} of the capture, the first three pixels out: {next} {then} {further}");
+        let expected = 2 * i16::from(then) - i16::from(further);
+        if (i16::from(next) - expected).abs() > SEAM_STEP {
+            return Err(format!(
+                "a seam {side} of the capture: {next} at its edge where the glow leads to \
+                 {expected}"
+            ));
+        }
     }
     if bands >= STAIRCASE {
         return Err(format!(
