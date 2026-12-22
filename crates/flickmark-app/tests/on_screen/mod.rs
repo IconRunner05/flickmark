@@ -76,7 +76,7 @@ pub fn open_editor_from(
         capture,
         monitor,
         Outputs::new(
-            |_, _| Err(DeliveryError::ClipboardBusy),
+            |_, _, landed| landed(Err(DeliveryError::ClipboardBusy)),
             || Ok((PathBuf::new(), String::new())),
             |_, _| Err(DeliveryError::ClipboardBusy),
         ),

@@ -25,6 +25,7 @@ use gpui::{
 };
 
 use self::card::{Capture, drop_shadow, glow, image_card};
+use self::delivery::Landings;
 use self::shadow::Shadow;
 use crate::canvas::{OnPointer, Overlay, PaintOver, Previews, document_canvas, render_image};
 use crate::caption::{CaptionRow, min_width};
@@ -46,7 +47,7 @@ use crate::tooltip::hover_time;
 use crate::{Log, MasksFor};
 use text_input::{paint_text_box, take_text_input};
 
-pub use delivery::{Outputs, ask_save_path};
+pub use delivery::{Landed, Outputs, ask_save_path};
 #[cfg(feature = "field-test")]
 pub(crate) use opening::open_with;
 pub use opening::{EditorWindow, open};
@@ -161,6 +162,8 @@ struct EditorView {
     notice: Option<SharedString>,
     /// Absent in the bench window, which has nowhere to send the screenshot.
     outputs: Option<Outputs>,
+    /// Copies and saves on their way, shown as each lands.
+    landings: Landings,
     /// The Save As dialog while it is open.
     save_as: Option<Task<()>>,
     /// Waits for the spell checker's answer about the open box's text.
@@ -208,6 +211,7 @@ impl EditorView {
         let looks = remembered_looks(cx);
         let document = document.with_dim(looks.look(Tool::Spotlight).dim());
         let frost = Frost::new(Arc::clone(document.base()), Rc::clone(&log), window, cx);
+        let landings = Landings::new(Rc::clone(&log), cx);
         Self {
             capture: Capture::of(document.base()),
             glow: Shadow::new(glow(document.base().average_color()), Rc::clone(&log)),
@@ -240,6 +244,7 @@ impl EditorView {
             pan: None,
             notice: None,
             outputs,
+            landings,
             save_as: None,
             spell_check: None,
             suggesting: None,

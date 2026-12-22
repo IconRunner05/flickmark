@@ -37,7 +37,9 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 #[cfg(feature = "field-test")]
 pub use crate::bench::{BenchReport, ShapeDragTiming, bench};
-pub use crate::editor_window::{EditorWindow, Outputs, ask_save_path, open, remember_looks};
+pub use crate::editor_window::{
+    EditorWindow, Landed, Outputs, ask_save_path, open, remember_looks,
+};
 use crate::icons::Icons;
 pub use crate::placement::follow_capture_display_size;
 use crate::restricted_platform::RestrictedPlatform;

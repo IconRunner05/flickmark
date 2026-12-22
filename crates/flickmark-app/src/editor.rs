@@ -3,6 +3,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use flickmark_core::{Delivered, DeliveryError, Document, Output, RgbaImage};
+use flickmark_editor::Landed;
 use flickmark_win::capture::{RECT, monitor_of};
 
 use crate::delivery::{deliver, save_as_start, save_to};
@@ -55,18 +56,16 @@ pub(super) fn open_editor(
 }
 
 /// The editor's Copy and Save deliver as the overlay does.
-fn editor_deliver(
-    session: &Rc<Session>,
-) -> impl Fn(Output, &Document) -> Result<Delivered, DeliveryError> + 'static {
+fn editor_deliver(session: &Rc<Session>) -> impl Fn(Output, &Document, Landed) + 'static {
     let session = Rc::clone(session);
-    move |output, document| {
-        deliver(
+    move |output, document, landed| {
+        landed(deliver(
             output,
             document,
             &session.saving_settings(),
             session.policy.saving(),
             &|event, error| session.log_failure("delivery", event, error),
-        )
+        ));
     }
 }
 
