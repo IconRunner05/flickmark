@@ -5,11 +5,12 @@ use std::time::Instant;
 
 use flickmark_core::{Document, Monitor, RectF, RgbaImage, TextMasks};
 use gpui::{
-    App, AppContext, Bounds, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions,
-    px, size,
+    App, AppContext, Bounds, RenderImage, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    WindowOptions, px, size,
 };
 
 use super::{EditorView, Outputs};
+use crate::canvas::shown_capture;
 use crate::caption::min_width;
 use crate::placement::{ActualScale, MIN_HEIGHT, capture_display_size, opening_size};
 use crate::text::register_inter;
@@ -40,10 +41,13 @@ pub fn open(
     on_first_frame: impl FnOnce(Instant) + 'static,
     log: impl Fn(&'static str) + 'static,
 ) -> Result<EditorWindow, Error> {
-    let document = Document::new(Arc::new(capture));
+    let (base, image) = shown_capture(capture);
     open_with(
         cx,
-        document,
+        Shown {
+            document: Document::new(base),
+            image,
+        },
         monitor,
         Some(outputs),
         Rc::new(masks),
@@ -54,11 +58,18 @@ pub fn open(
     )
 }
 
+/// A document to open and the image GPUI draws of its base, made together by
+/// [`shown_capture`].
+pub(crate) struct Shown {
+    pub(crate) document: Document,
+    pub(crate) image: Arc<RenderImage>,
+}
+
 /// [`open`], running `on_open` on the new window before its first frame. `on_open` runs only
 /// when the window opens, and then exactly once.
 pub(crate) fn open_with(
     cx: &mut App,
-    document: Document,
+    Shown { document, image }: Shown,
     monitor: Option<Monitor>,
     outputs: Option<Outputs>,
     masks: MasksFor,
@@ -73,6 +84,7 @@ pub(crate) fn open_with(
         cx.new(|cx| {
             EditorView::new(
                 document,
+                image,
                 monitor.map(|monitor| monitor.scale),
                 outputs,
                 masks,

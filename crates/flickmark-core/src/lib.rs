@@ -43,9 +43,10 @@ pub use delivery::{
     saving_off_notice, saving_off_reason,
 };
 pub use document::{
-    Border, BorderWidth, Color, ContrastColors, Document, Fill, HighlightStrength, ImageError,
-    Opacity, PointF, RectF, RedactMode, RedactStrength, RgbaImage, Shape, ShapeEntry, ShapeId,
-    SpotlightDim, Style, areas_outside, arrow_head, dimmed_areas, line_points, step_numbers,
+    Base, BgraImage, Border, BorderWidth, Color, ContrastColors, Document, Fill, HighlightStrength,
+    ImageError, Opacity, PointF, RectF, RedactMode, RedactStrength, RgbaImage, Shape, ShapeEntry,
+    ShapeId, SpotlightDim, Style, areas_outside, arrow_head, dimmed_areas, line_points,
+    step_numbers,
 };
 pub use drag::{Drag, Press, Start, text_reopened_at};
 pub use history::{Change, Command, CommandError, CopiedShape, Cropping, History, Restack};

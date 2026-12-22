@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use flickmark_core::{Document, RectF, RgbaImage, TextMasks, dimmed_areas};
+use flickmark_core::{Base, Document, RectF, RgbaImage, TextMasks, dimmed_areas};
 use tiny_skia::{
     BlendMode, ColorU8, IntRect, IntSize, Paint, PathBuilder, Pixmap, PremultipliedColorU8,
     Transform,
@@ -40,7 +40,8 @@ impl Flattened {
 
 /// The document's final pixels: the base image with every shape drawn on it in order, cut to
 /// the crop, outside any spotlight dimmed first. Copy and save both export these
-/// pixels; an opaque base with nothing drawn and no crop is exported as it is, uncopied.
+/// pixels; an opaque RGBA base with nothing drawn and no crop is exported as it is, uncopied,
+/// and an opaque BGRA one is copied once, swizzled to RGBA.
 /// Text shapes are painted from `masks`, their glyph coverage as DirectWrite rasterised it.
 ///
 /// # Errors
@@ -50,14 +51,17 @@ impl Flattened {
 /// The other variants mean the document broke one of core's guarantees.
 pub fn flatten(document: &Document, masks: &TextMasks) -> Result<Flattened, Error> {
     let base = document.base();
+    let (width, height) = (base.width(), base.height());
     if document.shapes().is_empty() && document.crop().is_none() && base.is_opaque() {
-        return Ok(Flattened(Arc::clone(base)));
+        return match base {
+            Base::Rgba(image) => Ok(Flattened(Arc::clone(image))),
+            Base::Bgra(_) => RgbaImage::new(width, height, base.rgba_pixels(0..width, 0..height))
+                .map(|image| Flattened(Arc::new(image)))
+                .map_err(Error::Output),
+        };
     }
-    let too_large = || Error::TooLarge {
-        width: base.width(),
-        height: base.height(),
-    };
-    let premultiplied = premultiplied(base.pixels().to_vec());
+    let too_large = || Error::TooLarge { width, height };
+    let premultiplied = premultiplied(base.rgba_pixels(0..width, 0..height));
     let size = IntSize::from_wh(base.width(), base.height()).ok_or_else(too_large)?;
     let mut pixmap = Pixmap::from_vec(premultiplied, size).ok_or_else(too_large)?;
     let dim = Paint {
@@ -171,8 +175,8 @@ pub(crate) fn covered_pixels(
 #[cfg(test)]
 mod tests {
     use flickmark_core::{
-        Color, Command, Fill, GlyphMask, HighlightStrength, History, PointF, Shape, ShapeId,
-        SpotlightDim, Style,
+        BgraImage, Color, Command, Fill, GlyphMask, HighlightStrength, History, PointF, Shape,
+        ShapeId, SpotlightDim, Style,
     };
 
     use super::*;
@@ -222,11 +226,13 @@ mod tests {
     fn a_document_with_no_shapes_flattens_to_its_base() {
         let history = history(numbered());
         assert_eq!(
-            &flatten(history.document(), &TextMasks::default())
-                .unwrap()
-                .image()
-                .clone(),
-            &**history.document().base()
+            Base::from(Arc::new(
+                flatten(history.document(), &TextMasks::default())
+                    .unwrap()
+                    .image()
+                    .clone()
+            )),
+            *history.document().base()
         );
     }
 
@@ -234,7 +240,56 @@ mod tests {
     fn an_opaque_document_with_nothing_drawn_exports_its_base_uncopied() {
         let history = history(numbered());
         let flattened = flatten(history.document(), &TextMasks::default()).unwrap();
-        assert!(Arc::ptr_eq(&flattened.0, history.document().base()));
+        let Base::Rgba(base) = history.document().base() else {
+            panic!("the fixture's base is RGBA");
+        };
+        assert!(Arc::ptr_eq(&flattened.0, base));
+    }
+
+    #[test]
+    fn a_bgra_base_exports_the_pixels_the_same_rgba_base_does() {
+        let as_bgra = |image: &RgbaImage| {
+            let pixels = image.pixels().as_chunks::<4>().0;
+            let bgra: Vec<u8> = pixels
+                .iter()
+                .flat_map(|&[r, g, b, a]| [b, g, r, a])
+                .collect();
+            Base::Bgra(BgraImage::new(image.width(), image.height(), Arc::new(bgra)).unwrap())
+        };
+        let highlight = Command::Add {
+            shape: Shape::Highlight {
+                rect: whole_image(),
+                strength: HighlightStrength::Strong,
+            },
+            style: Style::new(
+                Color {
+                    r: 255,
+                    g: 230,
+                    b: 0,
+                    a: 255,
+                },
+                0.0,
+            ),
+        };
+        for (image, drawn) in [
+            (numbered(), None),
+            (numbered(), Some(highlight)),
+            (uniform([10, 20, 30, 128]), None),
+        ] {
+            let export = |base: Base| {
+                let mut history = History::new(Document::new(base));
+                if let Some(command) = drawn.clone() {
+                    history.apply(command).unwrap();
+                }
+                flatten(history.document(), &TextMasks::default()).unwrap()
+            };
+            assert_eq!(
+                export(as_bgra(&image)).image(),
+                export(Base::from(Arc::new(image.clone()))).image(),
+                "drawn: {}",
+                drawn.is_some()
+            );
+        }
     }
 
     #[test]
@@ -484,8 +539,10 @@ mod tests {
         let mut masks = TextMasks::default();
         masks.insert(id, vec![mask(0, 0, 1, &[], None)]);
         assert_eq!(
-            &flatten(history.document(), &masks).unwrap().image().clone(),
-            &**history.document().base()
+            Base::from(Arc::new(
+                flatten(history.document(), &masks).unwrap().image().clone()
+            )),
+            *history.document().base()
         );
     }
 

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use flickmark_core::RgbaImage;
+use flickmark_core::Base;
 use gpui::{
     App, Bounds, Canvas, Corners, Global, Pixels, RenderImage, Styled, Window, WindowId, canvas,
     fill, px,
@@ -25,7 +25,7 @@ pub(crate) struct Frost {
 }
 
 struct FrostState {
-    capture: Arc<RgbaImage>,
+    capture: Base,
     glass: OnceCell<Option<Arc<RenderImage>>>,
     shown: Cell<Option<Shown>>,
     log: Log,
@@ -47,7 +47,7 @@ impl Global for Frosts {}
 
 impl Frost {
     /// Frost for `capture` in `window`, until it is dropped.
-    pub(crate) fn new(capture: Arc<RgbaImage>, log: Log, window: &Window, cx: &mut App) -> Self {
+    pub(crate) fn new(capture: Base, log: Log, window: &Window, cx: &mut App) -> Self {
         let state = Rc::new(FrostState {
             capture,
             glass: OnceCell::new(),

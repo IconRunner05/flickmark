@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use flickmark_core::{Color, KeyAction, RgbaImage, Tool};
+use flickmark_core::{Base, Color, KeyAction, Tool};
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Role,
     StatefulInteractiveElement, Styled, Window, div, fill, point, px,
@@ -156,7 +156,7 @@ impl EditorView {
 }
 
 /// The canvas in the window, and `image` placed on it as the canvas draws it in `viewport`.
-fn on_canvas(viewport: &Viewport, image: &RgbaImage, scale_factor: f32) -> (Bounds<Pixels>, Fit) {
+fn on_canvas(viewport: &Viewport, image: &Base, scale_factor: f32) -> (Bounds<Pixels>, Fit) {
     let canvas = Bounds::new(point(CARD_INSET, CAPTION_ROW), viewport.room);
     let fit = Fit::new(
         canvas,
@@ -244,7 +244,7 @@ pub(super) enum Capture {
 }
 
 impl Capture {
-    pub(super) fn of(image: &RgbaImage) -> Self {
+    pub(super) fn of(image: &Base) -> Self {
         if image.is_opaque() {
             Self::Opaque
         } else {
@@ -315,6 +315,8 @@ pub(super) fn image_card(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use flickmark_core::{RectF, RgbaImage};
     use gpui::{Size, size};
 
@@ -338,7 +340,9 @@ mod tests {
 
     #[test]
     fn the_backdrop_strips_tile_the_window_on_whole_device_pixels_and_stop_under_the_image() {
-        let image = RgbaImage::new(400, 300, vec![255; 400 * 300 * 4]).unwrap();
+        let image = Base::from(Arc::new(
+            RgbaImage::new(400, 300, vec![255; 400 * 300 * 4]).unwrap(),
+        ));
         let room: Size<Pixels> = size(px(700.0), px(500.0));
         let canvas = Bounds::new(point(CARD_INSET, CAPTION_ROW), room);
         let window = Bounds::new(point(px(0.0), px(0.0)), size(px(724.0), px(560.0)));
@@ -392,7 +396,9 @@ mod tests {
 
     #[test]
     fn the_card_backs_only_the_image_from_the_device_pixel_it_starts_on() {
-        let image = RgbaImage::new(400, 200, vec![255; 400 * 200 * 4]).unwrap();
+        let image = Base::from(Arc::new(
+            RgbaImage::new(400, 200, vec![255; 400 * 200 * 4]).unwrap(),
+        ));
         let whole = RectF {
             x: 0.0,
             y: 0.0,

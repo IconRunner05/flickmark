@@ -1,4 +1,4 @@
-use flickmark_core::RgbaImage;
+use flickmark_core::{Base, RgbaImage};
 use image::{ImageBuffer, Rgba, imageops};
 
 use crate::Error;
@@ -12,9 +12,30 @@ use crate::redact::box_blur;
 ///
 /// [`Error::Output`] if the scaled pixels do not form an image.
 pub fn thumbnail(image: &RgbaImage, max_width: u32, max_height: u32) -> Result<RgbaImage, Error> {
-    let (width, height) = fitted(image.width(), image.height(), max_width, max_height);
-    let scaled = imageops::thumbnail(&buffer(image), width, height);
-    RgbaImage::new(width, height, scaled.into_raw()).map_err(Error::Output)
+    let (width, height, scaled) = scaled(
+        image.width(),
+        image.height(),
+        image.pixels(),
+        max_width,
+        max_height,
+    );
+    RgbaImage::new(width, height, scaled).map_err(Error::Output)
+}
+
+/// `pixels`, a `width` by `height` image, scaled as [`thumbnail`] scales it: the new size and
+/// pixels, each channel kept where it was, whatever their order.
+fn scaled(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    max_width: u32,
+    max_height: u32,
+) -> (u32, u32, Vec<u8>) {
+    let buffer = ImageBuffer::<Rgba<u8>, _>::from_raw(width, height, pixels)
+        .expect("an image holds width * height * 4 bytes");
+    let (to_width, to_height) = fitted(width, height, max_width, max_height);
+    let scaled = imageops::thumbnail(&buffer, to_width, to_height);
+    (to_width, to_height, scaled.into_raw())
 }
 
 /// How far [`frosted`] spreads each pixel, in pixels of its smaller image, per box pass.
@@ -28,10 +49,21 @@ const FROST_PASSES: usize = 3;
 /// # Errors
 ///
 /// [`Error::Output`] if the scaled pixels do not form an image.
-pub fn frosted(image: &RgbaImage, max_side: u32) -> Result<RgbaImage, Error> {
-    let small = thumbnail(image, max_side, max_side)?;
-    let (width, height) = (small.width() as usize, small.height() as usize);
-    let mut pixels: Vec<[u8; 4]> = small.pixels().as_chunks::<4>().0.to_vec();
+pub fn frosted(image: &Base, max_side: u32) -> Result<RgbaImage, Error> {
+    let (small_width, small_height, small) = scaled(
+        image.width(),
+        image.height(),
+        image.pixels(),
+        max_side,
+        max_side,
+    );
+    let (width, height) = (small_width as usize, small_height as usize);
+    let mut pixels: Vec<[u8; 4]> = small
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&pixel| image.rgba(pixel))
+        .collect();
     for _ in 0..FROST_PASSES {
         for row in pixels.chunks_exact_mut(width) {
             row.copy_from_slice(&box_blur(row, FROST_RADIUS));
@@ -43,13 +75,7 @@ pub fn frosted(image: &RgbaImage, max_side: u32) -> Result<RgbaImage, Error> {
             }
         }
     }
-    RgbaImage::new(small.width(), small.height(), pixels.concat()).map_err(Error::Output)
-}
-
-/// `image`'s pixels as the `image` crate reads them, without a copy.
-fn buffer(image: &RgbaImage) -> ImageBuffer<Rgba<u8>, &[u8]> {
-    ImageBuffer::from_raw(image.width(), image.height(), image.pixels())
-        .expect("an RgbaImage holds width * height * 4 bytes")
+    RgbaImage::new(small_width, small_height, pixels.concat()).map_err(Error::Output)
 }
 
 /// The largest size within `max_width` by `max_height`, and no larger than `width` by `height`,
@@ -69,6 +95,8 @@ fn fitted(width: u32, height: u32, max_width: u32, max_height: u32) -> (u32, u32
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     fn checkerboard(width: u32, height: u32) -> RgbaImage {
@@ -93,7 +121,7 @@ mod tests {
 
     #[test]
     fn frosted_glass_is_small_and_leaves_no_detail() {
-        let glass = frosted(&checkerboard(2000, 1000), 64).unwrap();
+        let glass = frosted(&Base::from(Arc::new(checkerboard(2000, 1000))), 64).unwrap();
         assert_eq!((glass.width(), glass.height()), (64, 32));
         let stripes: Vec<u8> = (0..256 * 256)
             .flat_map(|index| {
@@ -101,7 +129,8 @@ mod tests {
                 [level, level, level, 255]
             })
             .collect();
-        let glass = frosted(&RgbaImage::new(256, 256, stripes).unwrap(), 64).unwrap();
+        let stripes = RgbaImage::new(256, 256, stripes).unwrap();
+        let glass = frosted(&Base::from(Arc::new(stripes)), 64).unwrap();
         let rows = glass.pixels().as_chunks::<4>().0.as_chunks::<64>().0;
         // The edge pixel repeats past the side, so only the inside is grey all through.
         for pixel in rows.iter().flat_map(|row| &row[8..56]) {

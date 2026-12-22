@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use flickmark_core::{RectF, RedactMode, RedactStrength, RgbaImage};
+use flickmark_core::{Base, RectF, RedactMode, RedactStrength};
 use tiny_skia::Pixmap;
 
 use crate::flatten::covered_pixels;
@@ -61,7 +61,7 @@ pub(crate) fn redact(pixmap: &mut Pixmap, rect: RectF, mode: RedactMode, strengt
 ///
 /// [`Error::TooLarge`] if the covered area exceeds the renderer's size limit.
 pub fn redacted(
-    image: &RgbaImage,
+    image: &Base,
     rect: RectF,
     mode: RedactMode,
     strength: RedactStrength,
@@ -433,9 +433,14 @@ mod tests {
             (RedactStrength::COARSE, 3),
             (RedactStrength::COARSEST, 2),
         ] {
-            let patch = redacted(&image, whole, RedactMode::Pixelate, strength)
-                .unwrap()
-                .unwrap();
+            let patch = redacted(
+                &Base::from(Arc::new(image.clone())),
+                whole,
+                RedactMode::Pixelate,
+                strength,
+            )
+            .unwrap()
+            .unwrap();
             let row = &patch.pixels.pixels()[..96 * 4];
             let changes = row
                 .as_chunks::<4>()
@@ -488,9 +493,14 @@ mod tests {
             };
             history.apply(command).unwrap();
             let export = flatten(history.document(), &TextMasks::default()).unwrap();
-            let preview = redacted(&varied(), rect, mode, RedactStrength::FINE)
-                .unwrap()
-                .unwrap();
+            let preview = redacted(
+                &Base::from(Arc::new(varied())),
+                rect,
+                mode,
+                RedactStrength::FINE,
+            )
+            .unwrap()
+            .unwrap();
             let size = (preview.pixels.width(), preview.pixels.height());
             assert_eq!(
                 (preview.left, preview.top, size),

@@ -27,7 +27,7 @@ use gpui::{
 use self::card::{Capture, drop_shadow, glow, image_card};
 use self::delivery::Delivery;
 use self::shadow::Shadow;
-use crate::canvas::{OnPointer, Overlay, PaintOver, Previews, document_canvas, render_image};
+use crate::canvas::{OnPointer, Overlay, PaintOver, Previews, document_canvas};
 use crate::caption::{CaptionRow, min_width};
 use crate::frost::Frost;
 use crate::menu::MenuRow;
@@ -48,9 +48,9 @@ use crate::{Log, MasksFor};
 use text_input::{paint_text_box, take_text_input};
 
 pub use delivery::{Landed, Outputs, ask_save_path};
-#[cfg(feature = "field-test")]
-pub(crate) use opening::open_with;
 pub use opening::{EditorWindow, open};
+#[cfg(feature = "field-test")]
+pub(crate) use opening::{Shown, open_with};
 
 /// The looks each new editor starts with, and who is told when an editor's strip changes them.
 struct RememberedLooks {
@@ -185,6 +185,7 @@ impl EditorView {
     )]
     fn new(
         document: Document,
+        shown: Arc<RenderImage>,
         capture_scale: Option<f32>,
         outputs: Option<Outputs>,
         masks: MasksFor,
@@ -208,13 +209,13 @@ impl EditorView {
         let spelling = cx.observe_self(Self::check_spelling);
         let looks = remembered_looks(cx);
         let document = document.with_dim(looks.look(Tool::Spotlight).dim());
-        let frost = Frost::new(Arc::clone(document.base()), Rc::clone(&log), window, cx);
+        let frost = Frost::new(document.base().clone(), Rc::clone(&log), window, cx);
         let delivery = outputs.map(|outputs| Delivery::new(outputs, Rc::clone(&log), cx));
         Self {
             capture: Capture::of(document.base()),
             glow: Shadow::new(glow(document.base().average_color()), Rc::clone(&log)),
             drop_shadow: Shadow::new(drop_shadow(), Rc::clone(&log)),
-            base: render_image(document.base()),
+            base: shown,
             document: Rc::new(document.clone()),
             history: History::new(document),
             tool: Tool::Select,
@@ -771,9 +772,11 @@ fn editor_on(
 ) -> (gpui::Entity<EditorView>, &mut gpui::VisualTestContext) {
     let capture = flickmark_core::RgbaImage::new(64, 48, vec![255; 64 * 48 * 4])
         .expect("the capture's bytes match its size");
+    let (base, shown) = crate::canvas::shown_capture(capture);
     cx.add_window_view(|window, cx| {
         EditorView::new(
-            Document::new(Arc::new(capture)),
+            Document::new(base),
+            shown,
             None,
             outputs,
             Rc::new(|_| None),

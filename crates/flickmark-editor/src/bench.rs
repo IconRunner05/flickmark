@@ -9,11 +9,11 @@ use flickmark_core::{
     HighlightStrength, History, Look, PointF, Property, RectF, RedactMode, RedactStrength,
     RgbaImage, Shape, ShapeEntry, ShapeId, Style, TextBlock, TextMasks, Tool,
 };
-use gpui::{App, Pixels, Point, Window, point, px};
+use gpui::{App, Pixels, Point, RenderImage, Window, point, px};
 
-use crate::canvas::Previews;
+use crate::canvas::{Previews, shown_capture};
 use crate::editor_window::bench_hooks::{drag_redaction, extend_drag, show_at, start_shape_drag};
-use crate::editor_window::open_with;
+use crate::editor_window::{Shown, open_with};
 use crate::placement::{ActualScale, Placement, canvas_size};
 use crate::{Error, Log, MasksFor, hold_graphics};
 
@@ -90,8 +90,8 @@ pub fn bench(
     masks: impl Fn(&Document) -> Option<TextMasks> + 'static,
     on_done: impl FnOnce(&mut App, Result<BenchReport, Error>) + 'static,
 ) {
-    let document = match synthetic_document() {
-        Ok(document) => document,
+    let (document, shown) = match synthetic_document() {
+        Ok(made) => made,
         Err(error) => return on_done(cx, Err(error)),
     };
     let kept = document.kept_area();
@@ -120,7 +120,11 @@ pub fn bench(
     // The bench runs from flickmark-fieldtest, a console tool whose stderr is read.
     let log: Log = Rc::new(|event| eprintln!("{event}"));
     let replay_log = Rc::clone(&log);
-    let opened = open_with(cx, document, None, None, timed, log, |window, cx| {
+    let shown = Shown {
+        document,
+        image: shown,
+    };
+    let opened = open_with(cx, shown, None, None, timed, log, |window, cx| {
         let Some(on_done) = on_done.take() else {
             return;
         };
@@ -491,7 +495,9 @@ fn with_border_and_shadow(shape: Shape) -> Command {
     Command::Add { shape, style }
 }
 
-fn synthetic_document() -> Result<Document, Error> {
+/// The bench's document, on a base held as an opened capture's is, and the image GPUI draws
+/// of that base.
+fn synthetic_document() -> Result<(Document, Arc<RenderImage>), Error> {
     let mut pixels = Vec::with_capacity(WIDTH as usize * HEIGHT as usize * 4);
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
@@ -499,13 +505,14 @@ fn synthetic_document() -> Result<Document, Error> {
         }
     }
     let base = RgbaImage::new(WIDTH, HEIGHT, pixels).map_err(Error::SyntheticImage)?;
-    let mut history = History::new(Document::new(Arc::new(base)));
+    let (base, shown) = shown_capture(base);
+    let mut history = History::new(Document::new(base));
     for index in 0..SHAPES {
         history
             .apply(synthetic_shape(index))
             .map_err(Error::SyntheticShape)?;
     }
-    Ok(history.document().clone())
+    Ok((history.document().clone(), shown))
 }
 
 #[expect(

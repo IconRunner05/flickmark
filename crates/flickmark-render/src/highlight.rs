@@ -1,4 +1,4 @@
-use flickmark_core::{Color, HighlightStrength, RectF, RgbaImage};
+use flickmark_core::{Base, Color, HighlightStrength, RectF};
 
 use crate::patch::Region;
 use crate::shape::highlight;
@@ -11,7 +11,7 @@ use crate::{Error, Patch};
 ///
 /// [`Error::TooLarge`] if the covered area exceeds the renderer's size limit.
 pub fn highlighted(
-    image: &RgbaImage,
+    image: &Base,
     rect: RectF,
     color: Color,
     strength: HighlightStrength,
@@ -28,7 +28,7 @@ pub fn highlighted(
 mod tests {
     use std::sync::Arc;
 
-    use flickmark_core::{Command, Document, History, Shape, Style, TextMasks};
+    use flickmark_core::{Command, Document, History, RgbaImage, Shape, Style, TextMasks};
 
     use super::*;
     use crate::flatten;
@@ -65,7 +65,8 @@ mod tests {
             })
             .unwrap();
         let export = flatten(history.document(), &TextMasks::default()).unwrap();
-        let preview = highlighted(image, rect, YELLOW, HighlightStrength::Strong)
+        let base = Base::from(Arc::new(image.clone()));
+        let preview = highlighted(&base, rect, YELLOW, HighlightStrength::Strong)
             .unwrap()
             .unwrap();
         let (left, top) = (preview.left, preview.top);
@@ -118,7 +119,9 @@ mod tests {
 
     #[test]
     fn each_highlight_strength_tints_at_its_own_opacity() {
-        let white = RgbaImage::new(8, 8, vec![255; 8 * 8 * 4]).unwrap();
+        let white = Base::from(Arc::new(
+            RgbaImage::new(8, 8, vec![255; 8 * 8 * 4]).unwrap(),
+        ));
         let rect = RectF {
             x: 0.0,
             y: 0.0,

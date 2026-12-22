@@ -1,5 +1,6 @@
 use flickmark_core::{
-    GlyphMask, PointF, RectF, RgbaImage, Shape, ShapeEntry, TextMasks, arrow_head, line_points,
+    Base, GlyphMask, PointF, RectF, RgbaImage, Shape, ShapeEntry, TextMasks, arrow_head,
+    line_points,
 };
 use tiny_skia::{IntRect, IntSize, Pixmap, Transform};
 
@@ -29,22 +30,13 @@ impl Region {
     /// # Errors
     ///
     /// [`Error::TooLarge`] if the covered area exceeds the renderer's size limit.
-    pub(crate) fn covering(image: &RgbaImage, rect: RectF) -> Result<Option<Self>, Error> {
+    pub(crate) fn covering(image: &Base, rect: RectF) -> Result<Option<Self>, Error> {
         let Some((columns, rows)) = covered_pixels(rect, image.width(), image.height()) else {
             return Ok(None);
         };
         let (width, height) = (columns.end - columns.start, rows.end - rows.start);
         let too_large = || Error::TooLarge { width, height };
-        let stride = image.width() as usize * 4;
-        let (start, length) = (columns.start as usize * 4, width as usize * 4);
-        let covered = rows
-            .clone()
-            .map(|y| {
-                let row = y as usize * stride + start;
-                &image.pixels()[row..row + length]
-            })
-            .collect::<Vec<_>>()
-            .concat();
+        let covered = image.rgba_pixels(columns.clone(), rows.clone());
         let size = IntSize::from_wh(width, height).ok_or_else(too_large)?;
         let pixmap = Pixmap::from_vec(premultiplied(covered), size).ok_or_else(too_large)?;
         Ok(Some(Self {

@@ -3,9 +3,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use flickmark_core::{
-    Bubble, Color, Command, Document, Fill, Label, PointF, RectF, RgbaImage, Shape, ShapeId,
-    SpotlightDim, Style, TextBlock, areas_outside, arrow_head, box_handles, dimmed_areas, handles,
-    line_points, step_numbers, text_on,
+    Base, BgraImage, Bubble, Color, Command, Document, Fill, Label, PointF, RectF, RgbaImage,
+    Shape, ShapeId, SpotlightDim, Style, TextBlock, areas_outside, arrow_head, box_handles,
+    dimmed_areas, handles, line_points, step_numbers, text_on,
 };
 use gpui::{
     App, BorderStyle, Bounds, Canvas, ContentMask, DispatchPhase, FillOptions, Hitbox,
@@ -29,14 +29,40 @@ use shape_patches::{ShapePatches, paint_border, paint_shadow};
 
 const ELLIPSE_SEGMENTS: u16 = 64;
 
-/// The base image in the BGRA layout GPUI uploads, made once per window.
+/// `image` in the BGRA layout GPUI uploads, in an image of its own.
 pub(crate) fn render_image(image: &RgbaImage) -> Arc<RenderImage> {
-    let mut buffer = image::RgbaImage::new(image.width(), image.height());
-    let bgra_pixels = buffer.as_chunks_mut::<4>().0.iter_mut();
-    for (bgra, rgba) in bgra_pixels.zip(image.pixels().as_chunks::<4>().0) {
-        *bgra = [rgba[2], rgba[1], rgba[0], rgba[3]];
+    bgra_render_image(image.width(), image.height(), image.pixels().to_vec())
+}
+
+/// The capture as the editor holds it: the image GPUI draws, made from `capture`'s own bytes
+/// swizzled to BGRA in place, and the document's base reading those same bytes.
+pub(crate) fn shown_capture(capture: RgbaImage) -> (Base, Arc<RenderImage>) {
+    let (width, height) = (capture.width(), capture.height());
+    let shown = bgra_render_image(width, height, capture.into_pixels());
+    let base = BgraImage::new(width, height, Arc::new(GpuPixels(Arc::clone(&shown))))
+        .expect("the image holds the capture's pixels");
+    (Base::Bgra(base), shown)
+}
+
+/// `pixels`, a `width` by `height` RGBA image, swizzled in place to the BGRA GPUI uploads.
+fn bgra_render_image(width: u32, height: u32, mut pixels: Vec<u8>) -> Arc<RenderImage> {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
     }
+    let buffer = image::RgbaImage::from_raw(width, height, pixels)
+        .expect("an image holds width * height * 4 bytes");
     Arc::new(RenderImage::new(smallvec![image::Frame::new(buffer)]))
+}
+
+/// The bytes of an image GPUI draws, for a [`BgraImage`] to read.
+struct GpuPixels(Arc<RenderImage>);
+
+impl AsRef<[u8]> for GpuPixels {
+    fn as_ref(&self) -> &[u8] {
+        self.0
+            .as_bytes(0)
+            .expect("an image made by bgra_render_image has one frame")
+    }
 }
 
 /// The pointer on the canvas, in image pixels, clamped to the image.
@@ -615,5 +641,31 @@ pub(crate) fn rgba(color: Color) -> Rgba {
         g: f32::from(color.g) / 255.0,
         b: f32::from(color.b) / 255.0,
         a: f32::from(color.a) / 255.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_editor_holds_its_capture_once_in_the_image_gpui_draws() {
+        let capture = RgbaImage::new(2, 1, vec![200, 10, 20, 255, 30, 40, 250, 255]).unwrap();
+        let (base, shown) = shown_capture(capture);
+        let drawn = shown.as_bytes(0).expect("one frame");
+        assert_eq!(
+            drawn,
+            [20, 10, 200, 255, 250, 40, 30, 255],
+            "GPUI draws BGRA"
+        );
+        assert_eq!(
+            base.pixels().as_ptr(),
+            drawn.as_ptr(),
+            "the base reads the bytes GPUI draws, not a copy"
+        );
+        assert_eq!(
+            base.rgba_pixels(0..2, 0..1),
+            [200, 10, 20, 255, 30, 40, 250, 255]
+        );
     }
 }

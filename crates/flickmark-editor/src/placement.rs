@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use flickmark_core::{CaptureDisplaySize, Document, PointF, RectF, RgbaImage};
+use flickmark_core::{Base, CaptureDisplaySize, Document, PointF, RectF};
 use gpui::{App, Bounds, Global, Pixels, Point, Size, point, px, size};
 
 /// Zoom stops between these scales, in screen pixels per image pixel.
@@ -243,7 +243,7 @@ impl Fit {
     )]
     pub(crate) fn new(
         canvas: Bounds<Pixels>,
-        image: &RgbaImage,
+        image: &Base,
         shown: RectF,
         placement: Placement,
         scale_factor: f32,
@@ -294,7 +294,7 @@ impl Fit {
 mod tests {
     use std::sync::Arc;
 
-    use flickmark_core::{Command, History};
+    use flickmark_core::{Command, History, RgbaImage};
 
     use super::*;
 
@@ -346,8 +346,9 @@ mod tests {
         );
     }
 
-    fn image(width: u32, height: u32) -> RgbaImage {
-        RgbaImage::new(width, height, vec![0; width as usize * height as usize * 4]).unwrap()
+    fn image(width: u32, height: u32) -> Base {
+        let pixels = vec![0; width as usize * height as usize * 4];
+        Base::from(Arc::new(RgbaImage::new(width, height, pixels).unwrap()))
     }
 
     /// 100% at one image pixel per device pixel of a window of `window_scale`.
@@ -355,8 +356,8 @@ mod tests {
         ActualScale::new(CaptureDisplaySize::ActualPixels, None, window_scale)
     }
 
-    fn all_of(image: &RgbaImage) -> RectF {
-        Document::new(Arc::new(image.clone())).kept_area()
+    fn all_of(image: &Base) -> RectF {
+        Document::new(image.clone()).kept_area()
     }
 
     fn fit(image_width: u32, image_height: u32, scale_factor: f32) -> Fit {
@@ -610,14 +611,14 @@ mod tests {
 
     #[test]
     fn a_cropped_canvas_shows_and_takes_the_pointer_only_inside_the_crop_until_crop_is_picked() {
-        let image = Arc::new(image(400, 300));
+        let image = image(400, 300);
         let crop = RectF {
             x: 100.0,
             y: 50.0,
             width: 200.0,
             height: 100.0,
         };
-        let mut history = History::new(Document::new(Arc::clone(&image)));
+        let mut history = History::new(Document::new(image.clone()));
         history.apply(Command::SetCrop(Some(crop))).unwrap();
         let document = history.document();
         assert_eq!(shown_area(document, false), crop);

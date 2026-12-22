@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use flickmark_core::{
-    Color, Document, HighlightStrength, RectF, RedactMode, RedactStrength, RgbaImage, Shape, Style,
+    Base, Color, Document, HighlightStrength, RectF, RedactMode, RedactStrength, Shape, Style,
 };
 use flickmark_render::{Patch, highlighted, redacted};
 use gpui::{Bounds, Pixels, RenderImage, Window, fill};
@@ -354,7 +354,7 @@ pub(super) fn paint_placed(
 }
 
 fn redaction_preview(
-    image: &RgbaImage,
+    image: &Base,
     rect: RectF,
     mode: RedactMode,
     strength: RedactStrength,
@@ -376,7 +376,7 @@ fn redaction_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flickmark_core::{Command, Fill, History, PointF, moved};
+    use flickmark_core::{Command, Fill, History, PointF, RgbaImage, moved};
 
     fn image_of(previews: &RedactionPreviews, rect: RectF, mode: RedactMode) -> Arc<RenderImage> {
         match previews

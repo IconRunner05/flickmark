@@ -511,7 +511,7 @@ mod tests {
         let masks = text::masks(&document).expect("the document has no text to draw");
         let flattened = flatten(&document, &masks).expect("the document flattens");
         assert_eq!(written, encode(&flattened, Format::Bmp).expect("encodes"));
-        assert_ne!(flattened.image(), document.base().as_ref());
+        assert_ne!(flattened.image().pixels(), document.base().pixels());
     }
 
     #[test]
@@ -552,8 +552,8 @@ mod tests {
             "{saved:?}"
         );
         assert_ne!(
-            flattened.image(),
-            document.base().as_ref(),
+            flattened.image().pixels(),
+            document.base().pixels(),
             "the text left the image white"
         );
     }

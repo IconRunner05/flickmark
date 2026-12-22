@@ -53,7 +53,7 @@ fn light() -> RgbaImage {
 }
 
 fn read_the_drop_shadow() -> Result<(), String> {
-    let glow = light().average_color();
+    let glow = flickmark_core::Base::from(std::sync::Arc::new(light())).average_color();
     if glow != WINDOW {
         return Err(format!(
             "the capture's glow colour {glow:?} is not the window's {WINDOW:?}, so the glow \
