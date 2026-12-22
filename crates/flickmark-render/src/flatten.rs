@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::sync::Arc;
 
 use flickmark_core::{
     Color, Document, Fill, GlyphMask, HighlightStrength, PointF, RectF, RgbaImage, Shape,
@@ -24,7 +25,7 @@ use crate::{Error, Patch};
 /// let raw = Flattened(capture);
 /// ```
 #[derive(Clone, Debug, PartialEq)]
-pub struct Flattened(RgbaImage);
+pub struct Flattened(Arc<RgbaImage>);
 
 impl Flattened {
     #[must_use]
@@ -37,13 +38,13 @@ impl Flattened {
 impl Flattened {
     /// Encode's tests: `image` as if flatten had made it, alpha and all.
     pub(crate) fn fixture(image: RgbaImage) -> Self {
-        Self(image)
+        Self(Arc::new(image))
     }
 }
 
 /// The document's final pixels: the base image with every shape drawn on it in order, cut to
 /// the crop, outside any spotlight dimmed first. Copy and save both export these
-/// pixels. Text shapes are painted from `masks`, their glyph coverage as DirectWrite
+/// pixels; an opaque base with nothing drawn and no crop is exported as it is, uncopied. Text shapes are painted from `masks`, their glyph coverage as DirectWrite
 /// rasterised it.
 ///
 /// # Errors
@@ -53,6 +54,9 @@ impl Flattened {
 /// The other variants mean the document broke one of core's guarantees.
 pub fn flatten(document: &Document, masks: &TextMasks) -> Result<Flattened, Error> {
     let base = document.base();
+    if document.shapes().is_empty() && document.crop().is_none() && opaque(base) {
+        return Ok(Flattened(Arc::clone(base)));
+    }
     let too_large = || Error::TooLarge {
         width: base.width(),
         height: base.height(),
@@ -93,8 +97,18 @@ pub fn flatten(document: &Document, masks: &TextMasks) -> Result<Flattened, Erro
             .ok_or(Error::CropOutsideImage(crop))?;
     }
     RgbaImage::new(pixmap.width(), pixmap.height(), straight(pixmap))
-        .map(Flattened)
+        .map(|image| Flattened(Arc::new(image)))
         .map_err(Error::Output)
+}
+
+/// Whether every pixel of `image` is opaque, so premultiplying it changes nothing.
+fn opaque(image: &RgbaImage) -> bool {
+    image
+        .pixels()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|&[.., alpha]| alpha == u8::MAX)
 }
 
 /// Straight RGBA bytes made premultiplied, as tiny-skia draws on, in place.
@@ -528,8 +542,6 @@ pub(crate) fn skia_rect(rect: RectF) -> Option<Rect> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use flickmark_core::{Command, History, SpotlightDim, Style};
 
     use super::*;
@@ -585,6 +597,20 @@ mod tests {
                 .clone(),
             &**history.document().base()
         );
+    }
+
+    #[test]
+    fn an_opaque_document_with_nothing_drawn_exports_its_base_uncopied() {
+        let history = history(numbered());
+        let flattened = flatten(history.document(), &TextMasks::default()).unwrap();
+        assert!(Arc::ptr_eq(&flattened.0, history.document().base()));
+    }
+
+    #[test]
+    fn a_see_through_base_with_nothing_drawn_still_exports_as_drawing_leaves_it() {
+        let history = history(uniform([90, 60, 30, 0]));
+        let flattened = flatten(history.document(), &TextMasks::default()).unwrap();
+        assert_eq!(pixel(flattened.image(), 1, 1), [0, 0, 0, 0]);
     }
 
     #[test]
