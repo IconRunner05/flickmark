@@ -93,12 +93,14 @@ pub struct FrameReport {
 
 /// Copies every monitor with Desktop Duplication, on the devices `devices` kept from the last
 /// copy where it has them, or with GDI `BitBlt` when any output refuses duplication,
-/// before any window of ours is shown.
+/// before any window of ours is shown, ending first any fade still running so none of its
+/// windows is copied.
 ///
 /// # Errors
 ///
 /// The GDI copy's error when duplication was refused and GDI failed too.
 pub fn capture_desktop(devices: &mut Devices) -> Result<Desktop, Error> {
+    crate::fade::end_fades().map_err(Error::Capture)?;
     let Duplicates {
         factory,
         adapters,

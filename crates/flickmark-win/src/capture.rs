@@ -51,13 +51,15 @@ pub struct MonitorImage {
     pub frame: BgraFrame,
 }
 
-/// Copies every monitor's pixels with `method`, before any window of ours is shown.
+/// Copies every monitor's pixels with `method`, before any window of ours is shown, ending
+/// first any fade still running so none of its windows is copied.
 ///
 /// # Errors
 ///
 /// [`Error::Capture`] if Windows refuses a step of the copy; [`Error::CaptureShape`] if a
 /// monitor reports an empty size.
 pub fn capture_all(method: Method) -> Result<Vec<MonitorImage>, Error> {
+    crate::fade::end_fades().map_err(Error::Capture)?;
     match method {
         Method::GdiBitBlt => monitor_bounds()?.into_iter().map(bitblt).collect(),
         Method::DesktopDuplication => duplicate_all(&mut Devices::default())

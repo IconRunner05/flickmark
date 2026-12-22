@@ -304,7 +304,7 @@ fn overlay_listener(
         defer(
             Duration::ZERO,
             Box::new(move || {
-                // The worker encodes while the overlay fades.
+                // The worker encodes while the overlay fades, and the fade holds up nothing.
                 if let Next::Deliver(selected, output, asked) = next {
                     let then = thumbnail_of(&closing, selected, &sampling, &pass_on);
                     finish(&closing, &frozen, selected, output, asked, &*offload, then);
@@ -313,8 +313,11 @@ fn overlay_listener(
                 if let Some(overlay) = overlay {
                     if handoff {
                         drop(overlay);
-                    } else if let Err(error) = overlay.close() {
-                        closing.warn(Warning::Failed("The overlay could not fade out", &error));
+                    } else {
+                        let warned = Rc::clone(&closing);
+                        overlay.close(move |error| {
+                            warned.warn(Warning::Failed("The overlay could not fade out", &error));
+                        });
                     }
                 }
                 match next {

@@ -103,7 +103,7 @@ pub(super) fn edit_last(session: &Session, pass_on: &PassOn) {
 }
 
 /// The tray's Save last capture, which does what the thumbnail's Save does.
-pub(super) fn save_last(session: &Session) {
+pub(super) fn save_last(session: &Rc<Session>) {
     let Some(Shown {
         thumbnail, image, ..
     }) = taken(session)
@@ -123,7 +123,7 @@ pub(super) fn save_last(session: &Session) {
     }
 }
 
-fn on_event(session: &Session, count: u64, event: ThumbnailEvent, pass_on: &PassOn) {
+fn on_event(session: &Rc<Session>, count: u64, event: ThumbnailEvent, pass_on: &PassOn) {
     let current = session.thumbnail.borrow().as_ref().map(|shown| shown.count);
     if current != Some(count) {
         return;
@@ -159,10 +159,11 @@ fn taken(session: &Session) -> Option<Shown> {
     Some(shown)
 }
 
-fn fade(session: &Session, thumbnail: Thumbnail) {
-    if let Err(error) = thumbnail.close() {
+fn fade(session: &Rc<Session>, thumbnail: Thumbnail) {
+    let session = Rc::clone(session);
+    thumbnail.close(move |error| {
         session.warn(Warning::Failed("The thumbnail could not fade out", &error));
-    }
+    });
 }
 
 /// What a drag from the thumbnail offers, made as the drag starts; a failure is shown

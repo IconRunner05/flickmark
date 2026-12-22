@@ -435,18 +435,14 @@ impl Overlay {
         self.shared.press(Key::SwitchMode);
     }
 
-    /// Closes the overlay with a 120 ms fade, or at once when Windows' Animation effects
-    /// is off. Dropping it instead closes it at once, as a handoff to the editor should.
-    ///
-    /// # Errors
-    ///
-    /// The Windows error that stopped the fade; the overlay is closed either way.
-    pub fn close(self) -> windows::core::Result<()> {
+    /// Closes the overlay with a 120 ms fade that this thread's message loop runs, or at once
+    /// when Windows' Animation effects is off, and returns at once. `failed` gets the error
+    /// that stopped the fade; the overlay is closed either way. Dropping it instead closes it
+    /// at once, as a handoff to the editor should.
+    pub fn close(self, failed: impl FnOnce(windows::core::Error) + 'static) {
         self.free_hotkeys();
-        if fade::animations_on()? {
-            fade::fade_out(&self.windows)?;
-        }
-        Ok(())
+        let windows = self.windows.clone();
+        fade::fade_and_drop(self, windows, failed);
     }
 
     fn free_hotkeys(&self) {
@@ -637,7 +633,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn closing_fades_the_overlay_only_with_animation_effects_on() {
+    fn closing_keeps_the_overlay_on_screen_only_with_animation_effects_on() {
         let _screen = screen();
         let animations = fade::animations_on().expect("the setting is readable");
         let overlay = Overlay::show(
@@ -647,15 +643,101 @@ pub(crate) mod tests {
             |_| {},
         )
         .expect("the overlay opens");
-        let closing = Instant::now();
-        overlay.close().expect("the overlay fades");
-        let closed = closing.elapsed();
+        let window = overlay.windows[0];
+        overlay.close(|error| panic!("the overlay fades: {error}"));
+        // SAFETY: IsWindow only reads whether the handle still names a window.
+        let still_open = unsafe { IsWindow(Some(window)) }.as_bool();
+        pump(Duration::from_millis(400));
+        // SAFETY: as above.
+        let open_after_the_fade = unsafe { IsWindow(Some(window)) }.as_bool();
         assert_eq!(
-            closed >= Duration::from_millis(120),
-            animations,
-            "closing took {closed:?} with Animation effects {}",
+            (still_open, open_after_the_fade),
+            (animations, false),
+            "Animation effects {}",
             if animations { "on" } else { "off" }
         );
+    }
+
+    /// The windows `show` opens over [`monitor`], faded with a fade that records how it ended.
+    fn fading_overlay() -> (Vec<HWND>, Rc<Cell<Option<bool>>>) {
+        let overlay = Overlay::show(
+            &Rc::new(vec![monitor()]),
+            Opening::default(),
+            Vec::new,
+            |_| {},
+        )
+        .expect("the overlay opens");
+        let windows = overlay.windows.clone();
+        let ended = Rc::new(Cell::new(None));
+        let seen = Rc::clone(&ended);
+        fade::fade_out(
+            windows.clone(),
+            Box::new(move |error| {
+                drop(overlay);
+                seen.set(Some(error.is_none()));
+            }),
+        );
+        (windows, ended)
+    }
+
+    #[test]
+    fn a_fade_out_returns_at_once_and_destroys_the_overlay_once_it_is_clear() {
+        let _screen = screen();
+        let started = Instant::now();
+        let (windows, ended) = fading_overlay();
+        let returned = started.elapsed();
+        // SAFETY: IsWindow only reads whether the handle still names a window.
+        let open_while_fading = unsafe { IsWindow(Some(windows[0])) }.as_bool();
+        pump(Duration::from_millis(400));
+        assert!(
+            returned < Duration::from_millis(100),
+            "showing and starting the fade took {returned:?}"
+        );
+        assert!(open_while_fading, "the overlay stays while it fades");
+        assert_eq!(ended.get(), Some(true), "the fade ran to its end");
+        // SAFETY: as above.
+        assert!(!unsafe { IsWindow(Some(windows[0])) }.as_bool());
+    }
+
+    #[test]
+    fn a_capture_started_during_a_fade_copies_none_of_the_fading_overlay() {
+        let _screen = screen();
+        let pixel = |captures: &[MonitorImage]| {
+            let primary = captures
+                .iter()
+                .find(|capture| capture.bounds.left == 0 && capture.bounds.top == 0)
+                .expect("a monitor sits at the desktop's origin");
+            let at = (10 * primary.frame.width() as usize + 10) * 4;
+            primary.frame.pixels()[at..at + 3].to_vec()
+        };
+        let copy = || {
+            crate::capture::capture_all(crate::capture::Method::GdiBitBlt)
+                .expect("the screen copies")
+        };
+        let before = copy();
+        let open = Overlay::show(
+            &Rc::new(vec![monitor()]),
+            Opening::default(),
+            Vec::new,
+            |_| {},
+        )
+        .expect("the overlay opens");
+        let with_overlay = copy();
+        drop(open);
+        pump(Duration::from_millis(200));
+        let (_, ended) = fading_overlay();
+        let during = copy();
+        assert_ne!(
+            pixel(&with_overlay),
+            pixel(&before),
+            "an open overlay's dimmed frame at (10, 10) looks like the desktop under it"
+        );
+        assert_eq!(
+            pixel(&during),
+            pixel(&before),
+            "the overlay's dimmed frame at (10, 10) is in the capture"
+        );
+        assert_eq!(ended.get(), Some(true), "the capture ended the fade");
     }
 
     #[test]

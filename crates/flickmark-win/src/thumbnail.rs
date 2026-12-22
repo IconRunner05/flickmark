@@ -115,17 +115,12 @@ impl Thumbnail {
         Ok((px(LARGEST_PREVIEW.0), px(LARGEST_PREVIEW.1)))
     }
 
-    /// Closes the thumbnail with a 120 ms fade, or at once when Windows' Animation effects
-    /// is off.
-    ///
-    /// # Errors
-    ///
-    /// The Windows error that stopped the fade; the thumbnail is closed either way.
-    pub fn close(self) -> windows::core::Result<()> {
-        if fade::animations_on()? {
-            fade::fade_out(&[self.window])?;
-        }
-        Ok(())
+    /// Closes the thumbnail with a 120 ms fade that this thread's message loop runs, or at
+    /// once when Windows' Animation effects is off, and returns at once. `failed` gets the
+    /// error that stopped the fade; the thumbnail is closed either way.
+    pub fn close(self, failed: impl FnOnce(windows::core::Error) + 'static) {
+        let windows = vec![self.window];
+        fade::fade_and_drop(self, windows, failed);
     }
 }
 
