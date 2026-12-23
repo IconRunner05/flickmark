@@ -23,24 +23,24 @@ information: financial information, client documents, chat logs, and design docu
 and I needed a way to quickly and securely add markups in near real-time, and nothing else
 on the market had the blend of speed, UX, and security-focused ethos that I was looking for.
 
-Most screenshot tools have picked up upload services, plugins, scripting and ways for other
+Most screenshot tools have picked up upload services, plugins, scripting, and ways for other
 programs to drive them. Those can be occasionally useful, but extras like that are where security 
-bugs tend to turn up, and they're why some IT departments won't approve them. That's why all
-Flickmark does is capture, let you mark up, and save (to a file or clipboard). 
+bugs tend to turn up, and they're why some IT departments (quite reasonably!) won't approve them. 
+That's why all Flickmark does is capture, let you mark up the capture, and save (to a file or clipboard). 
 Everything else is kept out on purpose.
 
 There's no account, no telemetry, no update check and no history of what you've captured. 
-Pixels stay in memory until you copy or save, and Flickmark intentionally zeroes that memory before 
+Pixels stay in memory only until you copy or save, and Flickmark intentionally zeroes that memory before 
 it gives it back to Windows (just in case Windows forgets to wipe it before handing that memory
 to something else). Blur and pixelate aren't overlays; they replace the pixels for real. 
-A saved image doesn't have the original sitting underneath.
+A saved image doesn't leave the original sitting underneath.
 
 Another key requirement I had when building this was for it to "stay out of the way". 
 Far too many apps fail to respect my system, and I tried to stay quite aggressive with size here.
 It sits in the tray using almost no CPU and under 25 MB of memory, and the capture overlay has a 
 strict budget of <100 ms from when I press the hotkey.
 
-All that said, I don't want you (or your security review team) to simply take my word for that. 
+That said, neither you (nor your security review team) should need to simply take my word for that. 
 Each of those promises has a check in CI that fails the build if it breaks; and I've tried to 
 list each of them under [How I keep it honest](#how-i-keep-it-honest).
 
