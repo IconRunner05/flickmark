@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
@@ -86,6 +86,8 @@ struct Turns {
 #[derive(Default)]
 struct Line {
     served: u64,
+    /// Turns after `served` already over: written, or given up before their turn came.
+    over: BTreeSet<u64>,
     waiting: usize,
 }
 
@@ -128,8 +130,8 @@ impl ClipboardTurns {
     }
 }
 
-/// A copy's place in line at the clipboard. Dropped unused, it gives its turn up once the turn
-/// comes, so a copy that fails before writing never holds up the copies after it.
+/// A copy's place in line at the clipboard. Dropped, its turn is over at once, written or not,
+/// so a copy that fails before writing never holds up the copies after it and never waits.
 pub(crate) struct ClipboardTurn {
     number: u64,
     turns: Arc<Turns>,
@@ -146,9 +148,9 @@ impl ClipboardTurn {
         (self.turns.write)(bitmap, png, log)
     }
 
-    // An earlier turn always ends: its copy writes or drops its turn, and a panic ends the
-    // process, so this waits with no deadline. The thread pool adds a thread for the earlier
-    // copy while this one waits
+    // An earlier turn always ends: its turn is dropped once its copy writes or fails, and a
+    // panic ends the process, so this waits with no deadline. The thread pool adds a thread for
+    // the earlier copy while this one waits
     // (<https://learn.microsoft.com/windows/win32/procthread/thread-pools#best-practices>).
     fn wait_for_turn(&self) {
         let mut line = self.turns.line.lock().expect("no thread panics in line");
@@ -166,12 +168,13 @@ impl ClipboardTurn {
 
 impl Drop for ClipboardTurn {
     fn drop(&mut self) {
-        self.wait_for_turn();
-        self.turns
-            .line
-            .lock()
-            .expect("no thread panics in line")
-            .served += 1;
+        let mut guard = self.turns.line.lock().expect("no thread panics in line");
+        let line = &mut *guard;
+        line.over.insert(self.number);
+        while line.over.remove(&line.served) {
+            line.served += 1;
+        }
+        drop(guard);
         self.turns.turned.notify_all();
     }
 }
@@ -616,31 +619,55 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_that_fails_before_writing_gives_its_turn_to_the_next() {
+    fn a_turn_given_up_before_the_one_ahead_ends_returns_at_once_and_later_copies_keep_order() {
         let (turns, written) = recording_turns();
-        let failed = turns.ticket();
-        let next = turns.ticket();
-        drop(failed);
-        let next_copy = std::thread::spawn(move || {
+        let ahead = turns.ticket();
+        let given_up = turns.ticket();
+        let after = turns.ticket();
+        // Every ticket is on its own thread before anything here can fail, so a failing assert
+        // drops only `ahead` on this thread, whose turn it is.
+        let after_copy = std::thread::spawn(move || {
             deliver(
-                Ask::Copy(next),
-                &gray(10),
+                Ask::Copy(after),
+                &gray(200),
                 &Settings::default(),
                 &NO_POLICY,
                 &|_, _| {},
             )
         });
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while written.lock().expect("no write panics").is_empty() {
-            assert!(
-                Instant::now() < deadline,
-                "the next copy waits on a turn given up"
-            );
-            std::thread::yield_now();
-        }
+        let (given_up_dropped, dropped) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(given_up);
+            given_up_dropped
+                .send(())
+                .expect("the test waits for the drop");
+        });
+        dropped
+            .recv_timeout(Duration::from_secs(10))
+            .expect("a turn given up waits for the one ahead of it");
+        let copied = deliver(
+            Ask::Copy(ahead),
+            &gray(10),
+            &Settings::default(),
+            &NO_POLICY,
+            &|_, _| {},
+        );
+        assert_eq!(copied, Ok(Delivered::Copied));
         assert_eq!(
-            next_copy.join().expect("the next copy does not panic"),
+            after_copy.join().expect("the later copy does not panic"),
             Ok(Delivered::Copied)
+        );
+        let first_blue = |bitmap: &Vec<u8>| bitmap[124];
+        let order: Vec<u8> = written
+            .lock()
+            .expect("no write panics")
+            .iter()
+            .map(first_blue)
+            .collect();
+        assert_eq!(
+            order,
+            [10, 200],
+            "the copies either side of the given-up turn wrote in order"
         );
     }
 
