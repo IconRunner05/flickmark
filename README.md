@@ -8,36 +8,41 @@
   <img src="https://img.shields.io/badge/Windows%2011-22H2%2B%20x64-0A84FF" alt="Windows 11 22H2 or later, x64">
 </p>
 
-Flickmark is the screenshot tool I wanted on Windows and couldn't find. You press a key, drag a
+Flickmark is the screenshot tool I wanted on Windows and couldn't find. Press a key, drag a
 box around what you want, draw an arrow or blur out a password, and it's on your clipboard.
-It's one small exe with no installer. It doesn't need admin rights, and it has no network
-code at all.
+It's one small exe with no installer. No admin rights needed, no network code at all.
 
-I built it for myself and I use it every day. I'm sharing it in case it's useful to anyone
-with the same itch.
+I built it for myself to see how far I could take Rust and GPUI and it turned out to be 
+something I use almost every day. Figured I'd share this with others it in case it's useful 
+to anyone else who could be looking for the same thing.
 
 ## Why I built it
 
-Screenshots end up holding a lot: customer details, internal dashboards, a token that was on
-screen a second too long. I wanted the program that takes them to be boring.
+I frequently need to take quick screenshots and make markups on potentially sensitive 
+information: financial information, client documents, chat logs, and design documents,
+and I needed a way to quickly and securely add markups in near real-time, and nothing else
+on the market had the blend of speed, UX, and security-focused ethos that I was looking for.
 
 Most screenshot tools have picked up upload services, plugins, scripting and ways for other
-programs to drive them. Those are handy, but extras like that are where security bugs in
-screenshot tools tend to turn up, and they're why some IT departments won't approve them. So
-Flickmark captures, lets you mark up, and copies or saves. I've kept everything else out on
-purpose.
+programs to drive them. Those can be occasionally useful, but extras like that are where security 
+bugs tend to turn up, and they're why some IT departments won't approve them. That's why all
+Flickmark does is capture, let you mark up, and save (to a file or clipboard). 
+Everything else is kept out on purpose.
 
-There's no account, no telemetry, no update check and no history of what you've captured. The
-pixels stay in memory until you copy or save them, and Flickmark zeroes that memory before it
-gives it back to Windows. Blur and pixelate replace the pixels for real, so a saved image
-doesn't have the original sitting underneath.
+There's no account, no telemetry, no update check and no history of what you've captured. 
+Pixels stay in memory until you copy or save, and Flickmark intentionally zeroes that memory before 
+it gives it back to Windows (just in case Windows forgets to wipe it before handing that memory
+to something else). Blur and pixelate aren't overlays; they replace the pixels for real. 
+A saved image doesn't have the original sitting underneath.
 
-I also wanted it to stay out of the way. It sits in the tray using almost no CPU and under
-25 MB of memory, and the capture overlay has a budget of 100 ms from the hotkey.
+Another key requirement I had when building this was for it to "stay out of the way". 
+Far too many apps fail to respect my system, and I tried to stay quite agressive with size here.
+It sits in the tray using almost no CPU and under 25 MB of memory, and the capture overlay has a 
+strict budget of <100 ms from when I press the hotkey.
 
-You shouldn't have to take my word for any of that. Each of those promises has a check in CI
-that fails the build if it breaks; they're listed under
-[How I keep it honest](#how-i-keep-it-honest).
+All that said, I don't want you (or your security review team) to simply take my word for that. 
+Each of those promises has a check in CI that fails the build if it breaks; and I've tried to 
+list each of them under [How I keep it honest](#how-i-keep-it-honest).
 
 ## What it does
 
@@ -46,32 +51,39 @@ that fails the build if it breaks; they're listed under
 </p>
 
 You can capture a region, a window, a whole monitor or the last region again, from a hotkey,
-the tray or the capture panel, with an optional 3, 5 or 10 second countdown. The screen
-freezes while you choose, so menus and tooltips stay put. Afterwards a thumbnail pops up in
-the corner: click it to edit, drag it straight into another app, or ignore it and it slides
-away.
+the tray or the capture panel. I didn't want there to be separate "modes" like MacOS, so if you
+click once on a window it'll auto-size the capture to that region, or drag-to-select a specific area.
+Once you have the region defined, press "C" to copy straight to clipboard, "S" to save as a file,
+or "E" to open the Editor. The screen freezes while you choose, so menus and tooltips stay put.
+Afterwards a thumbnail pops up in the corner: click it to edit, drag it straight into another app, 
+or ignore it and it'll slide away.
 
-The editor has arrows, lines, rectangles, ellipses, a pen, text, speech bubbles, numbered
-steps, a highlighter, a spotlight, crop, and blur or pixelate for anything private. Shapes stay
-editable until you copy or save, everything can be undone, and text boxes are spell-checked
-by Windows' own spell checker. Images save as PNG, JPG or BMP, named from the date and time,
-and a save never overwrites a file unless you tell it to.
+The editor has all the basic markup tools you should need: arrows, lines, rectangles, ellipses, a pen, 
+text, speech bubbles, numbered steps, a highlighter, a spotlight, crop, and blur or pixelate for 
+anything private. Shapes stay editable until you copy or save, everything can be undone, and text 
+boxes are spell-checked by Windows' own spell checker. Images save as PNG, JPG or BMP, named from the 
+date and time, and a save never overwrites unless you tell it to.
 
-It follows light and dark mode, and it works with high-contrast themes, Narrator and the
-keyboard, at any display scale and across several monitors. If you look after other people's
+It follows light and dark mode, and it supports high-contrast themes, Narrator, and the
+keyboard, at any display scale and across several monitors. If you manage other people's
 PCs, Group Policy can turn saving off, pin the save folder or force PNG.
 
 ## Install
 
+This is a "single executable program" (old-school) so Installing doesn't really apply, but
+here's how to get set up:
+
 Download `flickmark-X.Y.Z-x64.exe` from the
 [latest release](https://github.com/IconRunner05/flickmark/releases), put it wherever you like
-(a `Tools` folder, a USB stick) and run it. It goes to the tray and waits for a hotkey. If you
-want it running whenever you sign in, turn on **Start with Windows** in its settings.
+(a `Tools` folder, a USB stick, wherever you want) and run it. It goes to the tray and waits for 
+a hotkey. If you want it running whenever you sign in, turn on **Start with Windows** in its settings.
 
 I haven't got code signing in place yet (see [Code signing policy](#code-signing-policy)), so
-SmartScreen will probably warn you the first time. Choose **More info**, then **Run anyway**.
-If you'd like to check that your download really came from this repository's build first,
-[Checking a download](SECURITY.md#checking-a-download) shows how.
+SmartScreen will probably warn you the first time. This is normal the first time (I'm not making 
+money off this and am not spending my own money to pay the code signing cartel here) 
+Choose **More info**, then **Run anyway** to tell Windows it's OK.
+In order to double check that your download really came from this repository's build first,
+see [Checking a download](SECURITY.md#checking-a-download).
 
 I use [Semantic Versioning](https://semver.org/): a new middle number means new features, a
 new last number means fixes only. [CHANGELOG.md](CHANGELOG.md) has what changed in each
@@ -89,7 +101,7 @@ release, and the settings window shows which version you're on.
 | Shift+PrtSc | The last region again, with no overlay |
 | Ctrl+Shift+5 | Opens the capture panel: mode, countdown and options |
 
-Windows 11 normally gives PrtSc to the Snipping Tool. While that is on, Flickmark uses
+**NOTE:** Windows 11 normally gives PrtSc to the Snipping Tool. While that is on, Flickmark uses
 **Ctrl+Shift+4** for a region instead and says so in a tray message. To give PrtSc to
 Flickmark, turn off **Use the Print screen key to open screen capture** in Windows Settings >
 Accessibility > Keyboard, then restart Flickmark.
@@ -214,19 +226,19 @@ and a tray message names it.
 
 ## Removing it
 
-I wanted uninstalling to be as easy as installing, so Flickmark leaves very little behind:
+Uninstalling should always be just as easy as installing, and Flickmark leaves very little behind:
 
 1. If **Start with Windows** is on, turn it off in Settings.
 2. Exit from the tray menu.
 3. Delete `flickmark.exe`.
 4. Delete `%APPDATA%\Flickmark`, or the `flickmark.toml` next to the exe if you ran it
-   portably. You'll only find a `flickmark.log` there if you started it with `--log`.
+   portably. (You'll only find a `flickmark.log` there if you started it with `--log`.)
 
-Your screenshots stay wherever you saved them. Windows keeps a couple of records of its own,
-Recent items for files saved through Save As and an entry for the tray icon, and those clear
-the same way as for any other program. If a save was ever cut off by a crash or a power cut,
-there may be a file ending in `.partial` plus a number in your save folder; it's safe to
-delete.
+Screenshots stay wherever you saved them. Windows keeps a couple of records of its own (I can't
+help that): Recent items for files saved through Save As and an entry for the tray icon, and 
+those clear the same way as for any other program. If a save was ever cut off by a crash or a 
+power loss, there may be a file ending in `.partial` plus a number in your save folder; 
+if so, that's perfectly safe to delete.
 
 ## How I keep it honest
 
@@ -248,7 +260,7 @@ the exe you download is the same file the checks scanned.
 
 - A test checks that a saved image holds the redacted pixels and not the original ones.
 - The release build frees and moves memory, then reads it back. If anything other than zeros
-  comes back, the run fails.
+  comes back, the run fails. (A bit paranoid, but it was easy enough to bake in.)
 - Every block of memory big enough to hold a screenshot is registered so Windows leaves it out
   of crash reports while it's in use. If Windows refuses one, the run fails.
 - There are no temp files and no history. [docs/security.md](docs/security.md) lists every
@@ -256,7 +268,7 @@ the exe you download is the same file the checks scanned.
 
 ### Your hardware
 
-CI starts the release exe and measures it. GitHub's machines are slower than a typical PC, so
+CI starts the release exe and measures it. GitHub's machines are way slower than a typical PC, so
 two of the limits get some slack there, but otherwise it has to stay within these:
 
 | Budget | Limit |
@@ -279,8 +291,8 @@ different scales.
 - The exe has to have ASLR, DEP, Control Flow Guard and CET shadow stack compatibility turned
   on, link the C runtime statically, and contain no paths from the machine that built it.
 - `unsafe` Rust is only allowed in the one crate that talks to Windows, and every block has to
-  say why it's sound. The other crates forbid it outright.
-- Code that only exists for the test probes can't be switched on in the exe I ship.
+  say why it's sound. All other crates forbid it outright.
+- Code that only exists for the test probes can't be switched on in the exe that ships.
 - The ARM64 build has to compile, so it's ready when I get to it.
 
 ### Dependencies and downloads
@@ -299,7 +311,8 @@ window closed, and they're read from `HKLM\SOFTWARE\Policies\Flickmark`.
 
 If you're reviewing Flickmark before allowing it, [docs/security.md](docs/security.md) lists
 everything the exe reads, writes and accepts, what Windows itself does inside the process,
-and which check or test backs each claim.
+and which check or test backs each claim. If you have any questions or if there's anything
+that would help you in the review, feel free to post an Issue and I'll do my best to support.)
 
 ## Building from source
 
@@ -310,7 +323,7 @@ and how to build and test it. Release builds only ever come from GitHub Actions 
 ## Security
 
 If you find a vulnerability, please tell me privately as [SECURITY.md](SECURITY.md) describes,
-rather than in a public issue.
+rather than in a public issue. (This is so bad actors don't read the issue and capitalize on it.)
 
 ## Code signing policy
 
