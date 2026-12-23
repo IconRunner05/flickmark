@@ -176,7 +176,7 @@ the half-written file.
 
 ## Settings
 
-<img src="docs/screenshots/settings.png" width="320" align="right" alt="The Flickmark settings window: after-capture action, toolbar position, thumbnail time, start with Windows, save folder and format, and the five hotkeys">
+<img src="docs/screenshots/settings.png" width="320" align="right" alt="The Flickmark settings window: after-capture action, toolbar position, thumbnail time, show captures at, start with Windows, save folder and format, ignored words, and the five hotkeys">
 
 Open **Settings** from the tray menu. Changes are kept at once in `flickmark.toml`:
 
