@@ -162,8 +162,9 @@ fn closing_keeps_the_overlay_on_screen_only_with_animation_effects_on() {
     );
 }
 
-/// The windows `show` opens over [`monitor`], faded with a fade that records how it ended.
-fn fading_overlay() -> (Vec<HWND>, Rc<Cell<Option<bool>>>) {
+/// The windows `show` opens over [`monitor`], faded with a fade that records how it ended,
+/// and how long starting the fade took.
+fn fading_overlay() -> (Vec<HWND>, Rc<Cell<Option<bool>>>, Duration) {
     let overlay = Overlay::show(
         &Arc::new(vec![monitor()]),
         Opening::default(),
@@ -174,6 +175,7 @@ fn fading_overlay() -> (Vec<HWND>, Rc<Cell<Option<bool>>>) {
     let windows = overlay.windows.clone();
     let ended = Rc::new(Cell::new(None));
     let seen = Rc::clone(&ended);
+    let started = Instant::now();
     fade::fade_out(
         windows.clone(),
         Box::new(move |error| {
@@ -181,21 +183,19 @@ fn fading_overlay() -> (Vec<HWND>, Rc<Cell<Option<bool>>>) {
             seen.set(Some(error.is_none()));
         }),
     );
-    (windows, ended)
+    (windows, ended, started.elapsed())
 }
 
 #[test]
 fn a_fade_out_returns_at_once_and_destroys_the_overlay_once_it_is_clear() {
     let _screen = screen();
-    let started = Instant::now();
-    let (windows, ended) = fading_overlay();
-    let returned = started.elapsed();
+    let (windows, ended, returned) = fading_overlay();
     // SAFETY: IsWindow only reads whether the handle still names a window.
     let open_while_fading = unsafe { IsWindow(Some(windows[0])) }.as_bool();
     pump(Duration::from_millis(400));
     assert!(
         returned < Duration::from_millis(100),
-        "showing and starting the fade took {returned:?}"
+        "starting the fade took {returned:?}"
     );
     assert!(open_while_fading, "the overlay stays while it fades");
     assert_eq!(ended.get(), Some(true), "the fade ran to its end");
@@ -228,7 +228,7 @@ fn a_capture_started_during_a_fade_copies_none_of_the_fading_overlay() {
     let with_overlay = copy();
     drop(open);
     pump(Duration::from_millis(200));
-    let (_, ended) = fading_overlay();
+    let (_, ended, _) = fading_overlay();
     let during = copy();
     assert_ne!(
         pixel(&with_overlay),
