@@ -394,6 +394,8 @@ struct Session {
     devices: RefCell<Devices>,
     /// Copies and saves made ready on a worker, landed here in the order they were asked for.
     delivery_order: delivery::DeliveryOrder,
+    /// Copies' turns at the clipboard, in the order they were asked for.
+    clipboard_turns: delivery::ClipboardTurns,
     /// Shortcuts the user has been told another program holds, so each is said once a run.
     shortcuts_told: RefCell<BTreeSet<String>>,
     /// Open only under `--log`. Shared with the tray's callback, which can outlive the
@@ -417,6 +419,7 @@ impl Session {
             last_selection: Cell::new(None),
             captures_started: Cell::new(0),
             delivery_order: delivery::DeliveryOrder::default(),
+            clipboard_turns: delivery::ClipboardTurns::default(),
             devices: RefCell::new(Devices::default()),
             log,
         }

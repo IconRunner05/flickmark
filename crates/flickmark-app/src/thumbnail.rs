@@ -2,13 +2,13 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
 
-use flickmark_core::{Document, Output, RgbaImage, Saving};
+use flickmark_core::{Document, RgbaImage, Saving};
 use flickmark_win::capture::RECT;
 use flickmark_win::thumbnail::{self, Dragged, Thumbnail, ThumbnailEvent};
 use flickmark_win::tray::LastCaptureItems;
 
 use crate::capture::{Defer, Handoff, PassOn};
-use crate::delivery::{deliver, dragged};
+use crate::delivery::{Ask, deliver, dragged};
 use crate::{Session, Warning};
 
 /// The thumbnail on screen and the capture it holds, dropped together when it closes.
@@ -111,7 +111,7 @@ pub(super) fn save_last(session: &Rc<Session>) {
         return;
     };
     let saved = deliver(
-        Output::Save,
+        Ask::Save,
         &Document::new(image),
         &session.saving_settings(),
         session.policy.saving(),

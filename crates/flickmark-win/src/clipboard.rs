@@ -38,16 +38,6 @@ pub struct ClipboardBitmap {
     size: usize,
 }
 
-// SAFETY: the global functions are wrappers over the heap functions on the process's default
-// heap ("Global and Local Functions",
-// https://learn.microsoft.com/windows/win32/memory/global-and-local-functions), and that heap
-// serializes access, so threads may allocate, lock and free its blocks at once (HeapCreate
-// remarks, https://learn.microsoft.com/windows/win32/api/heapapi/nf-heapapi-heapcreate). A
-// `ClipboardBitmap` is not `Sync`, so one thread at a time holds the block. Only the UI
-// thread, which opened the clipboard, calls SetClipboardData with it; once that succeeds the
-// system owns the block and nothing of ours frees it.
-unsafe impl Send for ClipboardBitmap {}
-
 impl ClipboardBitmap {
     /// A bitmap of `size` zero bytes, for its caller to write through [`Self::bytes_mut`].
     ///
@@ -162,7 +152,8 @@ pub(crate) fn replace_with(formats: &[(u32, &[u8])], log: LogFailure) -> windows
 }
 
 /// Runs `work` with the clipboard open on a message-only window of this thread's, then
-/// closes it. A clipboard opened on no window has no owner after `EmptyClipboard`, so another
+/// closes it. A clipboard opened on no window has no owner after `EmptyClipboard`
+/// (<https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-openclipboard>), so another
 /// program can open it in the middle of the write and `SetClipboardData` fails; opened on a
 /// window, the other program is refused until it is closed. A clipboard another program
 /// holds is tried [`OPEN_ATTEMPTS`] times.
@@ -170,6 +161,11 @@ fn while_open<T>(
     log: LogFailure,
     work: impl FnOnce() -> windows::core::Result<T>,
 ) -> windows::core::Result<T> {
+    // The window, and the clipboard it owns once emptied, belong to the thread that creates it,
+    // which alone may destroy it
+    // (<https://learn.microsoft.com/windows/win32/procthread/creating-windows-in-threads>,
+    // <https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-destroywindow>), so the
+    // whole write runs in this one call on any thread.
     // SAFETY: STATIC is a system class, and a message-only window needs no instance.
     let window = unsafe {
         CreateWindowExW(

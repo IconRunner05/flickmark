@@ -14,7 +14,7 @@ use flickmark_win::capture::{
 use flickmark_win::log::LogFailure;
 use flickmark_win::overlay::{Opening, Overlay, OverlayEvent, Stages};
 
-use crate::delivery::{Ready, land, prepare};
+use crate::delivery::{Ask, deliver};
 use crate::{ALLOCATOR, Session, Warning, failure_line, large_allocations_since};
 use crate::{settings_window, thumbnail};
 
@@ -23,7 +23,7 @@ pub(super) type Defer = dyn Fn(Duration, Box<dyn FnOnce()>);
 /// Hands an image on to the editor or the Save As dialog.
 pub(super) type PassOn = dyn Fn(RgbaImage, Handoff);
 /// A delivery made ready on a worker, with the failure lines it would have logged.
-pub(super) type Prepared = (Result<(Ready, Document), DeliveryError>, Vec<String>);
+pub(super) type Prepared = (Result<(Delivered, Document), DeliveryError>, Vec<String>);
 /// Makes a delivery's document on its worker, logging a failure there.
 pub(super) type MakeDocument =
     Box<dyn FnOnce(LogFailure) -> Result<Document, DeliveryError> + Send>;
@@ -465,10 +465,9 @@ fn thumbnail_of(
 }
 
 // The selection becomes a document with nothing drawn on it, so the overlay delivers through
-// the same path as the editor. The flatten, encodings and file write run on a worker; the
-// clipboard write lands on this thread, after every delivery asked for before it, and then
-// `then` gets the image delivered. The region is cut on the worker too, from the frozen
-// frames the overlay shares with it. `asked` is when the user chose Copy or Save.
+// the same path as the editor. The region is cut, flattened, encoded and copied or saved on a
+// worker, from the frozen frames the overlay shares with it; once every delivery asked for
+// before it has landed, `then` gets the image delivered on this thread. `asked` is when the user chose Copy or Save.
 fn finish(
     session: &Rc<Session>,
     captures: &Arc<Vec<MonitorImage>>,
@@ -519,8 +518,8 @@ fn finish(
     );
 }
 
-/// Makes the document `made` gives on a worker, and `output` of it ready there, then lands it on
-/// this thread after every delivery asked for before it, and gives `landed` the outcome with
+/// Makes the document `made` gives on a worker and delivers `output` of it there, then lands it
+/// on this thread after every delivery asked for before it, and gives `landed` the outcome with
 /// the document, and when its landing began.
 pub(super) fn deliver_on_worker(
     session: &Rc<Session>,
@@ -532,18 +531,22 @@ pub(super) fn deliver_on_worker(
     let settings = session.saving_settings();
     let saving = session.policy.saving().clone();
     let place = session.delivery_order.ask();
+    let ask = match output {
+        Output::Copy => Ask::Copy(session.clipboard_turns.ticket()),
+        Output::Save => Ask::Save,
+    };
     let landing = Rc::clone(session);
     offload(
         Box::new(move || {
             let logged = RefCell::new(Vec::new());
             let log = |event, error: &_| logged.borrow_mut().push(failure_line(event, error));
-            let ready = made(&log).and_then(|document| {
-                let ready = prepare(output, &document, &settings, &saving, &log)?;
-                Ok((ready, document))
+            let delivered = made(&log).and_then(|document| {
+                let delivered = deliver(ask, &document, &settings, &saving, &log)?;
+                Ok((delivered, document))
             });
-            (ready, logged.into_inner())
+            (delivered, logged.into_inner())
         }),
-        Box::new(move |(ready, logged)| {
+        Box::new(move |(delivered, logged)| {
             let session = Rc::clone(&landing);
             landing.delivery_order.arrived(
                 place,
@@ -552,9 +555,6 @@ pub(super) fn deliver_on_worker(
                     for line in logged {
                         session.log_line("delivery", |_| line);
                     }
-                    let log = |event, error: &_| session.log_failure("delivery", event, error);
-                    let delivered =
-                        ready.and_then(|(ready, document)| Ok((land(ready, &log)?, document)));
                     landed(delivered, landing_started);
                 }),
             );

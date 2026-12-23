@@ -1,11 +1,10 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 
-use flickmark_core::{
-    Delivered, DeliveryError, Document, Output, RgbaImage, SaveFormat, Saving, Settings,
-};
+use flickmark_core::{Delivered, DeliveryError, Document, RgbaImage, SaveFormat, Saving, Settings};
 use flickmark_render::{
     Flattened, Format, clipboard_bitmap_size, encode, flatten, write_clipboard_bitmap,
 };
@@ -21,49 +20,36 @@ pub(crate) static FILE_NAME_TEMPLATE: LazyLock<Template> = LazyLock::new(|| {
     Template::parse("Screenshot {date} {time}").expect("the file-name template's fields are known")
 });
 
+/// A delivery asked for. A copy holds its turn at the clipboard from the moment it is asked.
+pub(crate) enum Ask {
+    Copy(ClipboardTurn),
+    Save,
+}
+
 /// Flattens `document`, redaction included, and copies it or saves it in the
-/// configured folder and format. The overlay and the editor both finish here.
+/// configured folder and format. The overlay and the editor both finish here, on a worker:
+/// a copy writes the clipboard once every copy asked before it has written or failed.
 /// A save the organisation's policy turns off is refused before anything is drawn.
 /// What Windows said of a failure goes to `log`.
 pub(crate) fn deliver(
-    output: Output,
+    ask: Ask,
     document: &Document,
     settings: &Settings,
     saving: &Saving,
     log: LogFailure,
 ) -> Result<Delivered, DeliveryError> {
-    prepare(output, document, settings, saving, log).and_then(|ready| land(ready, log))
-}
-
-/// A delivery with everything but the clipboard done: the copy's two encodings, waiting
-/// for the UI thread, or the saved file.
-pub(crate) enum Ready {
-    Copy {
-        bitmap: ClipboardBitmap,
-        png: Vec<u8>,
-    },
-    Saved(PathBuf),
-}
-
-/// What [`deliver`] does before the clipboard: the flatten, the encodings and, for Save, the
-/// file write. It needs no window, so it runs on a worker thread.
-pub(crate) fn prepare(
-    output: Output,
-    document: &Document,
-    settings: &Settings,
-    saving: &Saving,
-    log: LogFailure,
-) -> Result<Ready, DeliveryError> {
-    if let (Output::Save, Saving::Off(off)) = (output, saving) {
+    if let (Ask::Save, Saving::Off(off)) = (&ask, saving) {
         return Err(DeliveryError::SavingOff(*off));
     }
     let image = flattened(document, log)?;
-    match output {
-        Output::Copy => Ok(Ready::Copy {
-            bitmap: clipboard_bitmap(&image, log)?,
-            png: encode(&image, Format::Png).map_err(|error| from_render(&error, log))?,
-        }),
-        Output::Save => {
+    match ask {
+        Ask::Copy(turn) => {
+            let bitmap = clipboard_bitmap(&image, log)?;
+            let png = encode(&image, Format::Png).map_err(|error| from_render(&error, log))?;
+            turn.write(bitmap, &png, log)?;
+            Ok(Delivered::Copied)
+        }
+        Ask::Save => {
             let (format, extension) = encoding(settings.save_format);
             let bytes = encode(&image, format).map_err(|error| from_render(&error, log))?;
             let folder = save::save_folder(settings.save_folder.as_deref())
@@ -76,28 +62,122 @@ pub(crate) fn prepare(
                 &bytes,
                 log,
             )
-            .map(Ready::Saved)
+            .map(Delivered::Saved)
             .map_err(|error| from_save(error, &folder, log))
         }
     }
 }
 
-/// Finishes a [`prepare`]d delivery on the UI thread, which owns the clipboard.
-pub(crate) fn land(ready: Ready, log: LogFailure) -> Result<Delivered, DeliveryError> {
-    match ready {
-        Ready::Copy { bitmap, png } => {
-            copy_image(bitmap, &png, log).map_err(|cause| {
+/// Copies' turns at the clipboard. Workers make copies ready side by side, and each copy
+/// writes only once every copy asked before it has written or failed, so the newest copy
+/// asked is the one left on the clipboard.
+pub(crate) struct ClipboardTurns(Arc<Turns>);
+
+type WriteClipboard =
+    Box<dyn Fn(ClipboardBitmap, &[u8], LogFailure) -> Result<(), DeliveryError> + Send + Sync>;
+
+struct Turns {
+    issued: AtomicU64,
+    line: Mutex<Line>,
+    turned: Condvar,
+    write: WriteClipboard,
+}
+
+#[derive(Default)]
+struct Line {
+    served: u64,
+    waiting: usize,
+}
+
+impl Default for ClipboardTurns {
+    fn default() -> Self {
+        Self::writing_with(Box::new(|bitmap, png, log| {
+            copy_image(bitmap, png, log).map_err(|cause| {
                 log("clipboard not_copied", &cause);
                 DeliveryError::ClipboardBusy
-            })?;
-            Ok(Delivered::Copied)
+            })
+        }))
+    }
+}
+
+impl ClipboardTurns {
+    fn writing_with(write: WriteClipboard) -> Self {
+        Self(Arc::new(Turns {
+            issued: AtomicU64::new(0),
+            line: Mutex::default(),
+            turned: Condvar::new(),
+            write,
+        }))
+    }
+
+    /// The turn of a copy being asked for now, after every copy asked before it.
+    pub(crate) fn ticket(&self) -> ClipboardTurn {
+        ClipboardTurn {
+            number: self.0.issued.fetch_add(1, Ordering::Relaxed),
+            turns: Arc::clone(&self.0),
         }
-        Ready::Saved(path) => Ok(Delivered::Saved(path)),
+    }
+
+    #[cfg(test)]
+    fn waiting(&self) -> usize {
+        self.0
+            .line
+            .lock()
+            .expect("no thread panics in line")
+            .waiting
+    }
+}
+
+/// A copy's place in line at the clipboard. Dropped unused, it gives its turn up once the turn
+/// comes, so a copy that fails before writing never holds up the copies after it.
+pub(crate) struct ClipboardTurn {
+    number: u64,
+    turns: Arc<Turns>,
+}
+
+impl ClipboardTurn {
+    fn write(
+        self,
+        bitmap: ClipboardBitmap,
+        png: &[u8],
+        log: LogFailure,
+    ) -> Result<(), DeliveryError> {
+        self.wait_for_turn();
+        (self.turns.write)(bitmap, png, log)
+    }
+
+    // An earlier turn always ends: its copy writes or drops its turn, and a panic ends the
+    // process, so this waits with no deadline. The thread pool adds a thread for the earlier
+    // copy while this one waits
+    // (<https://learn.microsoft.com/windows/win32/procthread/thread-pools#best-practices>).
+    fn wait_for_turn(&self) {
+        let mut line = self.turns.line.lock().expect("no thread panics in line");
+        line.waiting += 1;
+        while line.served != self.number {
+            line = self
+                .turns
+                .turned
+                .wait(line)
+                .expect("no thread panics in line");
+        }
+        line.waiting -= 1;
+    }
+}
+
+impl Drop for ClipboardTurn {
+    fn drop(&mut self) {
+        self.wait_for_turn();
+        self.turns
+            .line
+            .lock()
+            .expect("no thread panics in line")
+            .served += 1;
+        self.turns.turned.notify_all();
     }
 }
 
 /// Deliveries finished on a worker, landed on the UI thread in the order they were asked
-/// for, so a later capture's copy never lands under an earlier one's.
+/// for, so their thumbnails and warnings come in that order.
 #[derive(Default)]
 pub(crate) struct DeliveryOrder {
     asked: Cell<u64>,
@@ -428,11 +508,12 @@ mod tests {
             .collect();
         let image = RgbaImage::new(width, height, pixels).expect("3840x2160 RGBA");
         let document = Document::new(Arc::new(image));
+        let turns = ClipboardTurns::default();
         let mut copies: Vec<Duration> = (0..5)
             .map(|_| {
                 let started = Instant::now();
                 let copied = deliver(
-                    Output::Copy,
+                    Ask::Copy(turns.ticket()),
                     &document,
                     &Settings::default(),
                     &NO_POLICY,
@@ -448,25 +529,119 @@ mod tests {
         println!("perf copy median_us={} all={copies:?}", median.as_micros());
     }
 
+    /// Copy turns whose writes keep each bitmap's bytes, in the order they were written.
+    fn recording_turns() -> (ClipboardTurns, Arc<Mutex<Vec<Vec<u8>>>>) {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let into = Arc::clone(&written);
+        let turns = ClipboardTurns::writing_with(Box::new(move |mut bitmap, _, _| {
+            into.lock()
+                .expect("no write panics")
+                .push(bitmap.bytes_mut().to_vec());
+            Ok(())
+        }));
+        (turns, written)
+    }
+
+    fn gray(level: u8) -> Document {
+        let pixels = [level, level, level, 255].repeat(4 * 4);
+        Document::new(Arc::new(RgbaImage::new(4, 4, pixels).expect("4x4 RGBA")))
+    }
+
     #[test]
-    fn a_copy_readies_the_redacted_document_as_the_bitmap_a_drag_offers() {
+    fn a_copy_writes_the_redacted_document_as_the_bitmap_a_drag_offers() {
         let document = redacted_document();
         let expected = encode(
             &flattened(&document, &|_, _| {}).expect("flattened"),
             Format::ClipboardBitmap,
         )
         .expect("the clipboard's bitmap");
-        let ready = prepare(
-            Output::Copy,
+        let (turns, written) = recording_turns();
+        let copied = deliver(
+            Ask::Copy(turns.ticket()),
             &document,
             &Settings::default(),
             &NO_POLICY,
             &|_, _| {},
         );
-        let Ok(Ready::Copy { mut bitmap, .. }) = ready else {
-            panic!("a copy is made ready");
-        };
-        assert_eq!(bitmap.bytes_mut(), expected);
+        assert_eq!(copied, Ok(Delivered::Copied));
+        assert_eq!(*written.lock().expect("no write panics"), [expected]);
+    }
+
+    #[test]
+    fn copies_write_the_clipboard_in_the_order_they_were_asked_whichever_is_ready_first() {
+        let (turns, written) = recording_turns();
+        let earlier = turns.ticket();
+        let later = turns.ticket();
+        let later_copy = std::thread::spawn(move || {
+            deliver(
+                Ask::Copy(later),
+                &gray(200),
+                &Settings::default(),
+                &NO_POLICY,
+                &|_, _| {},
+            )
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while turns.waiting() == 0 && written.lock().expect("no write panics").is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "the later copy neither waited nor wrote"
+            );
+            std::thread::yield_now();
+        }
+        let copied = deliver(
+            Ask::Copy(earlier),
+            &gray(10),
+            &Settings::default(),
+            &NO_POLICY,
+            &|_, _| {},
+        );
+        assert_eq!(copied, Ok(Delivered::Copied));
+        assert_eq!(
+            later_copy.join().expect("the later copy does not panic"),
+            Ok(Delivered::Copied)
+        );
+        let first_blue = |bitmap: &Vec<u8>| bitmap[124];
+        let order: Vec<u8> = written
+            .lock()
+            .expect("no write panics")
+            .iter()
+            .map(first_blue)
+            .collect();
+        assert_eq!(
+            order,
+            [10, 200],
+            "the earlier copy wrote first, the later one last"
+        );
+    }
+
+    #[test]
+    fn a_copy_that_fails_before_writing_gives_its_turn_to_the_next() {
+        let (turns, written) = recording_turns();
+        let failed = turns.ticket();
+        let next = turns.ticket();
+        drop(failed);
+        let next_copy = std::thread::spawn(move || {
+            deliver(
+                Ask::Copy(next),
+                &gray(10),
+                &Settings::default(),
+                &NO_POLICY,
+                &|_, _| {},
+            )
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while written.lock().expect("no write panics").is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "the next copy waits on a turn given up"
+            );
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            next_copy.join().expect("the next copy does not panic"),
+            Ok(Delivered::Copied)
+        );
     }
 
     #[test]
@@ -539,7 +714,7 @@ mod tests {
         let document = redacted_document();
         let settings = settings_saving_to(folder.to_str().expect("a UTF-8 temp path"));
         let Ok(Delivered::Saved(path)) =
-            deliver(Output::Save, &document, &settings, &NO_POLICY, &|_, _| {})
+            deliver(Ask::Save, &document, &settings, &NO_POLICY, &|_, _| {})
         else {
             panic!("the save did not deliver a file");
         };
@@ -575,7 +750,7 @@ mod tests {
             .expect("the text is added");
         let document = history.document().clone();
         let settings = settings_saving_to(folder.to_str().expect("a UTF-8 temp path"));
-        let saved = deliver(Output::Save, &document, &settings, &NO_POLICY, &|_, _| {});
+        let saved = deliver(Ask::Save, &document, &settings, &NO_POLICY, &|_, _| {});
         let written = match &saved {
             Ok(Delivered::Saved(path)) => std::fs::read(path).ok(),
             _ => None,
@@ -600,7 +775,7 @@ mod tests {
         let document = redacted_document();
         assert_eq!(
             deliver(
-                Output::Save,
+                Ask::Save,
                 &document,
                 &settings_saving_to("Shots"),
                 &NO_POLICY,
@@ -614,7 +789,7 @@ mod tests {
             std::env::temp_dir().join(format!("flickmark-missing-{}", std::process::id()));
         let settings = settings_saving_to(missing.to_str().expect("a UTF-8 temp path"));
         assert_eq!(
-            deliver(Output::Save, &document, &settings, &NO_POLICY, &|_, _| {}),
+            deliver(Ask::Save, &document, &settings, &NO_POLICY, &|_, _| {}),
             Err(DeliveryError::NotWritten { folder: missing })
         );
     }
@@ -628,7 +803,7 @@ mod tests {
         let settings = settings_saving_to(folder.to_str().expect("a UTF-8 temp path"));
         let off = Saving::Off(SavingOff::ClipboardOnly);
         assert_eq!(
-            deliver(Output::Save, &document, &settings, &off, &|_, _| {}),
+            deliver(Ask::Save, &document, &settings, &off, &|_, _| {}),
             Err(DeliveryError::SavingOff(SavingOff::ClipboardOnly))
         );
         assert_eq!(
