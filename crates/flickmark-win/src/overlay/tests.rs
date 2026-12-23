@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use flickmark_core::TabDirection;
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Foundation::{LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel,
     GetUpdateRect, ReleaseDC, SelectObject,
@@ -17,10 +17,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_C, VK_E, VK_ESCAPE, VK_RETURN, VK_S, VK_TAB, VK_W,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, EnumThreadWindows, IsWindow, MSG, PM_REMOVE, PeekMessageW, PostMessageW,
-    SendMessageW, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumThreadWindows, IsWindow,
+    MSG, PM_REMOVE, PeekMessageW, PostMessageW, SW_SHOWNOACTIVATE, SendMessageW, ShowWindow,
+    WINDOW_EX_STYLE, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WS_EX_NOACTIVATE,
+    WS_POPUP,
 };
-use windows::core::BOOL;
+use windows::core::{BOOL, PCWSTR, w};
 
 use super::*;
 use crate::capture::BgraFrame;
@@ -34,6 +36,51 @@ static SCREEN: Mutex<()> = Mutex::new(());
 /// nothing behind once its overlay is dropped, so the next test takes it as it is.
 pub(crate) fn screen() -> MutexGuard<'static, ()> {
     SCREEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+extern "system" fn plain(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // SAFETY: the default procedure answers any message for any window.
+    unsafe { DefWindowProcW(window, message, wparam, lparam) }
+}
+
+/// A shown window of ours of `class` at `at`, that paints nothing and never changes, destroyed
+/// when the test ends.
+pub(crate) struct PlainWindow(pub(crate) HWND);
+
+impl PlainWindow {
+    pub(crate) fn new(class: PCWSTR, style: WINDOW_EX_STYLE, at: RECT) -> Self {
+        crate::register_window_class(class, plain).expect("the class registers");
+        // SAFETY: the class is registered and every string is 'static.
+        let window = unsafe {
+            CreateWindowExW(
+                style | WS_EX_NOACTIVATE,
+                class,
+                w!("Flickmark test window"),
+                WS_POPUP,
+                at.left,
+                at.top,
+                at.right - at.left,
+                at.bottom - at.top,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("the window is made");
+        // SAFETY: the window was made on this thread just above. ShowWindow returns whether it
+        // was visible before, which it was not.
+        let _ = unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
+        Self(window)
+    }
+}
+
+impl Drop for PlainWindow {
+    fn drop(&mut self) {
+        // SAFETY: the window was made on this thread and is destroyed once.
+        let destroyed = unsafe { DestroyWindow(self.0) };
+        debug_assert!(destroyed.is_ok(), "a test window is destroyed");
+    }
 }
 
 /// Red rises down the rows and green across the columns, so a pixel drawn from the wrong

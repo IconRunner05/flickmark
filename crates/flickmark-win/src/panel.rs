@@ -112,12 +112,14 @@ mod tests {
     use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE, VK_RETURN, VK_TAB};
     use windows::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, GetWindowRect, IsWindowVisible, MSG, PM_REMOVE, PeekMessageW,
-        SendMessageW, WM_KEYDOWN,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW, SetWindowPos, WM_KEYDOWN,
+        WS_EX_TOPMOST,
     };
+    use windows::core::w;
 
     use super::*;
     use crate::capture::{Method, capture_all, region};
-    use crate::overlay::tests::screen;
+    use crate::overlay::tests::{PlainWindow, screen};
 
     type Closed = Rc<RefCell<Option<(CapturePanel, PanelOutcome)>>>;
 
@@ -291,8 +293,9 @@ mod tests {
         }
     }
 
-    // Both copies are taken with the panel up and nothing else changing, so the screen under
-    // it is the same; only the panel's own look differs between them.
+    // Both copies are taken with the panel up over a still window of ours, so whatever else
+    // draws on the screen meanwhile, the place under the panel is the same; only the panel's
+    // own look differs between them.
     #[test]
     fn the_panel_is_left_out_of_a_capture() {
         let _screen = screen();
@@ -300,6 +303,22 @@ mod tests {
         let mut at = RECT::default();
         // SAFETY: `at` is writable and the window belongs to this thread.
         unsafe { GetWindowRect(panel.window, &raw mut at) }.expect("the panel has a frame");
+        let under = PlainWindow::new(w!("FlickmarkUnderPanel"), WS_EX_TOPMOST, at);
+        // SAFETY: both windows belong to this thread; this only moves `under` just below the
+        // panel.
+        unsafe {
+            SetWindowPos(
+                under.0,
+                Some(panel.window),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+        }
+        .expect("the still window goes under the panel");
+        pump(Duration::from_millis(100));
         let before = capture_all(Method::GdiBitBlt).expect("the screen copies");
         keys(&panel, &[VK_TAB]);
         pump(Duration::from_millis(100));

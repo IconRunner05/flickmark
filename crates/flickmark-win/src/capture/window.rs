@@ -127,69 +127,26 @@ fn attribute<T>(
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::Foundation::{LRESULT, WPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, SW_SHOWNOACTIVATE, ShowWindow,
-        WS_EX_NOACTIVATE, WS_POPUP,
-    };
-    use windows::core::{PCWSTR, w};
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE;
+    use windows::core::w;
 
     use super::*;
-    use crate::overlay::tests::screen;
-
-    extern "system" fn plain(
-        window: HWND,
-        message: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
-        // SAFETY: the default procedure answers any message for any window.
-        unsafe { DefWindowProcW(window, message, wparam, lparam) }
-    }
-
-    /// A shown window of ours of `class`, destroyed when the test ends.
-    struct Shown(HWND);
-
-    impl Shown {
-        fn new(class: PCWSTR) -> Self {
-            crate::register_window_class(class, plain).expect("the class registers");
-            // SAFETY: the class is registered and every string is 'static.
-            let window = unsafe {
-                CreateWindowExW(
-                    WS_EX_NOACTIVATE,
-                    class,
-                    w!("Flickmark pick test"),
-                    WS_POPUP,
-                    100,
-                    100,
-                    200,
-                    200,
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-            }
-            .expect("the window is made");
-            // SAFETY: the window was made on this thread just above. ShowWindow returns
-            // whether it was visible before, which it was not.
-            let _ = unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
-            Self(window)
-        }
-    }
-
-    impl Drop for Shown {
-        fn drop(&mut self) {
-            // SAFETY: the window was made on this thread and is destroyed once.
-            let destroyed = unsafe { DestroyWindow(self.0) };
-            debug_assert!(destroyed.is_ok(), "a test window is destroyed");
-        }
-    }
+    use crate::overlay::tests::{PlainWindow, screen};
 
     #[test]
     fn a_window_of_ours_not_made_by_gpui_is_not_offered() {
         let _screen = screen();
-        let ours = Shown::new(w!("FlickmarkPickTest"));
+        let ours = PlainWindow::new(
+            w!("FlickmarkPickTest"),
+            WINDOW_EX_STYLE::default(),
+            RECT {
+                left: 100,
+                top: 100,
+                right: 300,
+                bottom: 300,
+            },
+        );
         assert!(
             !pickable(ours.0),
             "a window of ours that is not GPUI's is not offered"
