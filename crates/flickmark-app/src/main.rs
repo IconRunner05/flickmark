@@ -27,6 +27,7 @@ use flickmark_win::log::{Log, LogError, os_code, since_start};
 use flickmark_win::overlay::Overlay;
 use flickmark_win::panel::{Countdown, Panel};
 use flickmark_win::policy::read_policy;
+use flickmark_win::save::PartialFiles;
 use flickmark_win::settings_file::{PortableIgnored, read_settings, settings_location};
 use flickmark_win::tray::{
     Request, Tray, ask_running_instance_to_capture, message_box, print_screen_fallback,
@@ -396,6 +397,8 @@ struct Session {
     delivery_order: delivery::DeliveryOrder,
     /// Copies' turns at the clipboard, in the order they were asked for.
     clipboard_turns: delivery::ClipboardTurns,
+    /// The partial files of saves still writing on a worker.
+    partial_files: Arc<PartialFiles>,
     /// Shortcuts the user has been told another program holds, so each is said once a run.
     shortcuts_told: RefCell<BTreeSet<String>>,
     /// Open only under `--log`. Shared with the tray's callback, which can outlive the
@@ -420,8 +423,17 @@ impl Session {
             captures_started: Cell::new(0),
             delivery_order: delivery::DeliveryOrder::default(),
             clipboard_turns: delivery::ClipboardTurns::default(),
+            partial_files: Arc::default(),
             devices: RefCell::new(Devices::default()),
             log,
+        }
+    }
+
+    /// A save being asked for now, its partial file recorded where Exit can abandon it.
+    fn save_asked(&self) -> delivery::Ask {
+        delivery::Ask::Save {
+            written: Arc::default(),
+            partials: Arc::clone(&self.partial_files),
         }
     }
 

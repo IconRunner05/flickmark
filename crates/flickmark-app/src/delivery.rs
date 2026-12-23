@@ -10,7 +10,7 @@ use flickmark_render::{
 };
 use flickmark_win::clipboard::{ClipboardBitmap, copy_image};
 use flickmark_win::log::LogFailure;
-use flickmark_win::save::{self, FolderError, SaveError, Stamp, Template};
+use flickmark_win::save::{self, FolderError, PartialFiles, SaveError, Stamp, Template, Writing};
 use flickmark_win::text;
 use flickmark_win::thumbnail::Dragged;
 
@@ -21,10 +21,14 @@ pub(crate) static FILE_NAME_TEMPLATE: LazyLock<Template> = LazyLock::new(|| {
 });
 
 /// A delivery asked for. A copy holds its turn at the clipboard from the moment it is asked;
-/// a save adds each piece of its file to its count as it writes it.
+/// a save adds each piece of its file to `written` as it writes it, and records its partial
+/// file in `partials` while the file exists.
 pub(crate) enum Ask {
     Copy(ClipboardTurn),
-    Save(Arc<AtomicU64>),
+    Save {
+        written: Arc<AtomicU64>,
+        partials: Arc<PartialFiles>,
+    },
 }
 
 /// Flattens `document`, redaction included, and copies it or saves it in the
@@ -39,7 +43,7 @@ pub(crate) fn deliver(
     saving: &Saving,
     log: LogFailure,
 ) -> Result<Delivered, DeliveryError> {
-    if let (Ask::Save(_), Saving::Off(off)) = (&ask, saving) {
+    if let (Ask::Save { .. }, Saving::Off(off)) = (&ask, saving) {
         return Err(DeliveryError::SavingOff(*off));
     }
     let image = flattened(document, log)?;
@@ -50,7 +54,7 @@ pub(crate) fn deliver(
             turn.write(bitmap, &png, log)?;
             Ok(Delivered::Copied)
         }
-        Ask::Save(written) => {
+        Ask::Save { written, partials } => {
             let (format, extension) = encoding(settings.save_format);
             let bytes = encode(&image, format).map_err(|error| from_render(&error, log))?;
             let folder = save::save_folder(settings.save_folder.as_deref())
@@ -61,7 +65,10 @@ pub(crate) fn deliver(
                 Stamp::now(),
                 extension,
                 &bytes,
-                &written,
+                &Writing {
+                    written: &written,
+                    partials: &partials,
+                },
                 log,
             )
             .map(Delivered::Saved)
@@ -336,7 +343,9 @@ pub(crate) fn save_to(
                 folder: folder.to_owned(),
             })
         }
-        Err(error @ (SaveError::UnsafeName(_) | SaveError::NoFreeName(_))) => {
+        Err(
+            error @ (SaveError::UnsafeName(_) | SaveError::NoFreeName(_) | SaveError::Abandoned),
+        ) => {
             log("save not_written", &error);
             Err(DeliveryError::NotWritten {
                 folder: folder.to_owned(),
@@ -373,6 +382,10 @@ fn from_folder(error: FolderError, log: LogFailure) -> DeliveryError {
 
 fn from_save(error: SaveError, folder: &Path, log: LogFailure) -> DeliveryError {
     match error {
+        // Only Exit abandons a save, and Flickmark ends before this is shown.
+        SaveError::Abandoned => DeliveryError::NotWritten {
+            folder: folder.to_owned(),
+        },
         SaveError::NoFreeName(name) => DeliveryError::NoFreeName { name },
         SaveError::Write(cause) => {
             log("save not_written", &cause);
@@ -449,6 +462,14 @@ mod tests {
         let counted = std::rc::Rc::clone(&ran);
         delivery_order.once_all_landed(Box::new(move || counted.set(counted.get() + 1)));
         assert_eq!(ran.get(), 2, "with nothing out it did not run at once");
+    }
+
+    /// A save that nothing counts or abandons.
+    fn unwatched_save() -> Ask {
+        Ask::Save {
+            written: Arc::default(),
+            partials: Arc::default(),
+        }
     }
 
     const NO_POLICY: Saving = Saving::Allowed {
@@ -743,7 +764,7 @@ mod tests {
         let document = redacted_document();
         let settings = settings_saving_to(folder.to_str().expect("a UTF-8 temp path"));
         let Ok(Delivered::Saved(path)) = deliver(
-            Ask::Save(Arc::default()),
+            unwatched_save(),
             &document,
             &settings,
             &NO_POLICY,
@@ -784,7 +805,7 @@ mod tests {
         let document = history.document().clone();
         let settings = settings_saving_to(folder.to_str().expect("a UTF-8 temp path"));
         let saved = deliver(
-            Ask::Save(Arc::default()),
+            unwatched_save(),
             &document,
             &settings,
             &NO_POLICY,
@@ -814,7 +835,7 @@ mod tests {
         let document = redacted_document();
         assert_eq!(
             deliver(
-                Ask::Save(Arc::default()),
+                unwatched_save(),
                 &document,
                 &settings_saving_to("Shots"),
                 &NO_POLICY,
@@ -829,7 +850,7 @@ mod tests {
         let settings = settings_saving_to(missing.to_str().expect("a UTF-8 temp path"));
         assert_eq!(
             deliver(
-                Ask::Save(Arc::default()),
+                unwatched_save(),
                 &document,
                 &settings,
                 &NO_POLICY,
@@ -848,13 +869,7 @@ mod tests {
         let settings = settings_saving_to(folder.to_str().expect("a UTF-8 temp path"));
         let off = Saving::Off(SavingOff::ClipboardOnly);
         assert_eq!(
-            deliver(
-                Ask::Save(Arc::default()),
-                &document,
-                &settings,
-                &off,
-                &|_, _| {}
-            ),
+            deliver(unwatched_save(), &document, &settings, &off, &|_, _| {}),
             Err(DeliveryError::SavingOff(SavingOff::ClipboardOnly))
         );
         assert_eq!(

@@ -1,11 +1,15 @@
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::os::windows::ffi::OsStringExt;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
+use windows::Win32::Storage::FileSystem::{
+    FILE_SHARE_DELETE, FILE_SHARE_READ, MOVE_FILE_FLAGS, MoveFileExW,
+};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::{
@@ -157,6 +161,84 @@ pub enum SaveError {
     NoFreeName(String),
     #[error("the file could not be written")]
     Write(#[source] std::io::Error),
+    /// Flickmark is quitting under the save, which [`PartialFiles::abandon`] stopped.
+    #[error("the save was abandoned")]
+    Abandoned,
+}
+
+/// The partial files of saves still writing, so that quitting under them can remove them.
+#[derive(Default)]
+pub struct PartialFiles(Mutex<Partials>);
+
+#[derive(Default)]
+struct Partials {
+    abandoned: bool,
+    open: Vec<PathBuf>,
+}
+
+impl PartialFiles {
+    /// Stops every save from starting a partial file from now on, and removes those of the
+    /// saves still writing. A file a save still has open goes once that handle closes, as it
+    /// does when the process exits. Returns each file Windows would not remove.
+    pub fn abandon(&self) -> Vec<(PathBuf, io::Error)> {
+        let mut partials = self.lock();
+        partials.abandoned = true;
+        partials
+            .open
+            .iter()
+            .filter_map(|path| match fs::remove_file(path) {
+                Err(error) if error.kind() != ErrorKind::NotFound => Some((path.clone(), error)),
+                Ok(()) | Err(_) => None,
+            })
+            .collect()
+    }
+
+    /// Creates the partial file at `path`, which must not exist, and records it until the
+    /// returned record drops. Others may delete it while it is open, so `abandon` can.
+    fn create(&self, path: &Path) -> Result<(File, Recorded<'_>), Creating> {
+        let mut partials = self.lock();
+        if partials.abandoned {
+            return Err(Creating::Abandoned);
+        }
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0)
+            .open(path)
+            .map_err(Creating::Failed)?;
+        partials.open.push(path.to_owned());
+        Ok((
+            file,
+            Recorded {
+                partials: self,
+                path: path.to_owned(),
+            },
+        ))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Partials> {
+        self.0
+            .lock()
+            .expect("no thread panics holding the partial files")
+    }
+}
+
+#[derive(Debug)]
+enum Creating {
+    Abandoned,
+    Failed(io::Error),
+}
+
+/// A partial file's place in [`PartialFiles`], given up when it drops.
+struct Recorded<'a> {
+    partials: &'a PartialFiles,
+    path: PathBuf,
+}
+
+impl Drop for Recorded<'_> {
+    fn drop(&mut self) {
+        self.partials.lock().open.retain(|open| *open != self.path);
+    }
 }
 
 /// Why there is no folder to save in.
@@ -196,11 +278,17 @@ pub(crate) fn known_folder(id: GUID, flags: KNOWN_FOLDER_FLAG) -> windows::core:
     }
 }
 
+/// Where a save records its partial file and counts the bytes it has written.
+pub struct Writing<'a> {
+    pub written: &'a AtomicU64,
+    pub partials: &'a PartialFiles,
+}
+
 /// Writes `bytes` to `folder` under a name built from `template` and `extension`, never
 /// replacing an existing file, and returns the path written. The file appears whole
-/// or not at all. Each piece written is added to `written`, which has grown by
-/// `bytes.len()` once every byte is in the file. A partial file that cannot be removed goes to
-/// `log`.
+/// or not at all. The partial file is in `writing.partials` while it exists, and each piece
+/// written is added to `writing.written`, which has grown by `bytes.len()` once every byte is
+/// in the file. A partial file that cannot be removed goes to `log`.
 ///
 /// # Errors
 ///
@@ -211,14 +299,14 @@ pub fn save(
     stamp: Stamp,
     extension: &str,
     bytes: &[u8],
-    written: &AtomicU64,
+    writing: &Writing<'_>,
     log: LogFailure,
 ) -> Result<PathBuf, SaveError> {
-    let partial = write_partial(
+    let (partial, _recorded) = write_partial(
         folder,
         &offered_name(template, stamp, extension)?,
         bytes,
-        written,
+        writing,
         log,
     )?;
     let published = publish(folder, template, stamp, extension, &partial);
@@ -275,14 +363,14 @@ pub fn replace(path: &Path, bytes: &[u8], log: LogFailure) -> Result<(), SaveErr
     let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(SaveError::UnsafeName(path.display().to_string()));
     };
-    // Save As writes on the UI thread, so nothing reads how far it has got.
-    let partial = write_partial(
-        folder,
-        &name.to_string_lossy(),
-        bytes,
-        &AtomicU64::new(0),
-        log,
-    )?;
+    // Save As writes on the UI thread, so nothing reads how far it has got, and Exit cannot
+    // come while it writes.
+    let writing = Writing {
+        written: &AtomicU64::new(0),
+        partials: &PartialFiles::default(),
+    };
+    let (partial, _recorded) =
+        write_partial(folder, &name.to_string_lossy(), bytes, &writing, log)?;
     fs::rename(&partial, path).map_err(|error| {
         remove_partial(&partial, log);
         SaveError::Write(error)
@@ -295,24 +383,21 @@ fn remove_partial(partial: &Path, log: LogFailure) {
     }
 }
 
-fn write_partial(
+fn write_partial<'a>(
     folder: &Path,
     name: &str,
     bytes: &[u8],
-    written: &AtomicU64,
+    writing: &Writing<'a>,
     log: LogFailure,
-) -> Result<PathBuf, SaveError> {
+) -> Result<(PathBuf, Recorded<'a>), SaveError> {
     for attempt in 1..=MOST_COLLISIONS {
         let partial = folder.join(format!("{name}.partial{attempt}"));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&partial)
-        {
-            Ok(mut file) => {
-                let wrote = write_counted(&mut file, bytes, written).and_then(|()| file.sync_all());
+        match writing.partials.create(&partial) {
+            Ok((mut file, recorded)) => {
+                let wrote =
+                    write_counted(&mut file, bytes, writing.written).and_then(|()| file.sync_all());
                 return match wrote {
-                    Ok(()) => Ok(partial),
+                    Ok(()) => Ok((partial, recorded)),
                     Err(error) => {
                         drop(file);
                         remove_partial(&partial, log);
@@ -320,8 +405,9 @@ fn write_partial(
                     }
                 };
             }
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(SaveError::Write(error)),
+            Err(Creating::Failed(error)) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(Creating::Failed(error)) => return Err(SaveError::Write(error)),
+            Err(Creating::Abandoned) => return Err(SaveError::Abandoned),
         }
     }
     Err(SaveError::NoFreeName(name.to_owned()))
@@ -435,6 +521,20 @@ mod tests {
         second: 7,
     };
 
+    /// Saves `bytes` as a PNG at `STAMP`, with nothing counting or abandoning it.
+    fn save_shot(
+        folder: &Path,
+        template: &Template,
+        bytes: &[u8],
+        log: LogFailure,
+    ) -> Result<PathBuf, SaveError> {
+        let writing = Writing {
+            written: &AtomicU64::new(0),
+            partials: &PartialFiles::default(),
+        };
+        save(folder, template, STAMP, "png", bytes, &writing, log)
+    }
+
     fn empty_folder(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("flickmark-{name}-{}", std::process::id()));
         if folder.exists() {
@@ -511,36 +611,9 @@ mod tests {
         let folder = empty_folder("collide");
         let shot = Template::parse("Shot").expect("no fields");
         let log: LogFailure = &|event, error| panic!("{event} was logged: {error}");
-        let first = save(
-            &folder,
-            &shot,
-            STAMP,
-            "png",
-            b"first",
-            &AtomicU64::new(0),
-            log,
-        )
-        .expect("first save");
-        let second = save(
-            &folder,
-            &shot,
-            STAMP,
-            "png",
-            b"second",
-            &AtomicU64::new(0),
-            log,
-        )
-        .expect("second save");
-        let third = save(
-            &folder,
-            &shot,
-            STAMP,
-            "png",
-            b"third",
-            &AtomicU64::new(0),
-            log,
-        )
-        .expect("third save");
+        let first = save_shot(&folder, &shot, b"first", log).expect("first save");
+        let second = save_shot(&folder, &shot, b"second", log).expect("second save");
+        let third = save_shot(&folder, &shot, b"third", log).expect("third save");
         let names: Vec<_> = [&first, &second, &third]
             .map(|path| {
                 path.file_name()
@@ -568,16 +641,7 @@ mod tests {
             .join("c".repeat(120));
         fs::create_dir_all(&deep).expect("the deep folder is created");
         let shot = Template::parse("Shot").expect("no fields");
-        let path = save(
-            &deep,
-            &shot,
-            STAMP,
-            "png",
-            b"deep",
-            &AtomicU64::new(0),
-            &|_, _| {},
-        )
-        .expect("the save");
+        let path = save_shot(&deep, &shot, b"deep", &|_, _| {}).expect("the save");
         assert_eq!(fs::read(&path).expect("readable"), b"deep");
         fs::remove_dir_all(&folder).expect("the test folder is removable");
     }
@@ -593,6 +657,70 @@ mod tests {
             fs::read_dir(&folder).expect("listable").count(),
             1,
             "a partial file remains"
+        );
+        fs::remove_dir_all(&folder).expect("the test folder is removable");
+    }
+
+    #[test]
+    fn abandoning_removes_a_partial_file_a_save_still_has_open() {
+        let folder = empty_folder("abandon-open");
+        let partials = PartialFiles::default();
+        let path = folder.join("Shot.png.partial1");
+        let (mut file, recorded) = partials.create(&path).expect("the partial file opens");
+        file.write_all(b"half").expect("the save writes");
+        let refused = partials.abandon();
+        assert!(refused.is_empty(), "Windows refused: {refused:?}");
+        drop((file, recorded));
+        assert!(!path.exists(), "the partial file remains");
+        fs::remove_dir_all(&folder).expect("the test folder is removable");
+    }
+
+    #[test]
+    fn a_save_started_after_abandoning_writes_nothing() {
+        let folder = empty_folder("abandon-later");
+        let partials = PartialFiles::default();
+        partials.abandon();
+        let writing = Writing {
+            written: &AtomicU64::new(0),
+            partials: &partials,
+        };
+        let shot = Template::parse("Shot").expect("no fields");
+        let saved = save(&folder, &shot, STAMP, "png", b"late", &writing, &|_, _| {});
+        assert!(matches!(saved, Err(SaveError::Abandoned)), "{saved:?}");
+        let left = fs::read_dir(&folder).expect("readable").count();
+        assert_eq!(left, 0, "the save wrote a file");
+        fs::remove_dir_all(&folder).expect("the test folder is removable");
+    }
+
+    #[test]
+    fn abandoning_does_not_report_a_partial_file_already_gone() {
+        let folder = empty_folder("abandon-gone");
+        let partials = PartialFiles::default();
+        let path = folder.join("Shot.png.partial1");
+        let (file, _recorded) = partials.create(&path).expect("the partial file opens");
+        drop(file);
+        fs::remove_file(&path).expect("the save removes its own partial file");
+        let refused = partials.abandon();
+        assert!(
+            refused.is_empty(),
+            "a file already gone was reported: {refused:?}"
+        );
+        fs::remove_dir_all(&folder).expect("the test folder is removable");
+    }
+
+    #[test]
+    fn a_finished_save_leaves_nothing_for_abandoning() {
+        let folder = empty_folder("abandon-finished");
+        let partials = PartialFiles::default();
+        let writing = Writing {
+            written: &AtomicU64::new(0),
+            partials: &partials,
+        };
+        let shot = Template::parse("Shot").expect("no fields");
+        save(&folder, &shot, STAMP, "png", b"done", &writing, &|_, _| {}).expect("the save");
+        assert!(
+            partials.lock().open.is_empty(),
+            "the save is still recorded"
         );
         fs::remove_dir_all(&folder).expect("the test folder is removable");
     }
@@ -658,26 +786,8 @@ mod tests {
     fn a_numbered_template_counts_up_instead_of_appending() {
         let folder = empty_folder("numbered");
         let numbered = Template::parse("Shot {n}").expect("a known field");
-        save(
-            &folder,
-            &numbered,
-            STAMP,
-            "png",
-            b"a",
-            &AtomicU64::new(0),
-            &|_, _| {},
-        )
-        .expect("first save");
-        let second = save(
-            &folder,
-            &numbered,
-            STAMP,
-            "png",
-            b"b",
-            &AtomicU64::new(0),
-            &|_, _| {},
-        )
-        .expect("second save");
+        save_shot(&folder, &numbered, b"a", &|_, _| {}).expect("first save");
+        let second = save_shot(&folder, &numbered, b"b", &|_, _| {}).expect("second save");
         assert_eq!(second.file_name().expect("a file"), "Shot 2.png");
         fs::remove_dir_all(&folder).expect("the test folder is removable");
     }

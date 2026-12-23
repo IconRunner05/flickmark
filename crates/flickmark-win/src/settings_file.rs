@@ -160,7 +160,7 @@ pub fn write_settings(
         not_written(match error {
             SaveError::Write(error) => error.kind(),
             SaveError::UnsafeName(_) => ErrorKind::InvalidFilename,
-            SaveError::NoFreeName(_) => ErrorKind::Other,
+            SaveError::NoFreeName(_) | SaveError::Abandoned => ErrorKind::Other,
         })
     })
 }
