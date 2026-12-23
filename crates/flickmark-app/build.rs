@@ -202,8 +202,8 @@ fn version_info() -> Vec<u8> {
 
 // The .res file is written here so no resource compiler is needed on any host.
 fn main() {
-    // The field-test probe builds with this script too, so the manifest is found next to the
-    // script rather than in the package being built.
+    // The field-test probe and flickmark-win's tests build with this script too, so the manifest
+    // is found next to the script rather than in the package being built.
     let manifest = include_bytes!("flickmark.exe.manifest");
 
     let mut resources = resource_entry(0, 0, 0, &[]);
@@ -224,15 +224,24 @@ fn main() {
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     let resource_file = out_dir.join("flickmark.res");
     std::fs::write(&resource_file, resources).expect("OUT_DIR is writable");
-    println!("cargo:rustc-link-arg-bins={}", resource_file.display());
-    // GPUI imports comctl32 v6 functions, so a test that opens the editor needs the manifest
-    // as much as the exe does. The field-test probe has no test target.
-    if std::env::var("CARGO_PKG_NAME").as_deref() == Ok("flickmark-app") {
-        println!("cargo:rustc-link-arg-tests={}", resource_file.display());
-        // A DLL outside KnownDLLs loads on first use, after main limits search to System32.
-        for dll in DELAY_LOADED {
-            println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}");
+    let resources = resource_file.display();
+    // GPUI and the exit question import comctl32 v6 functions, which only the manifest binds, so
+    // a test exe without it fails to load. The field-test probe has no test target, and
+    // flickmark-win no binary.
+    let package = std::env::var("CARGO_PKG_NAME").expect("cargo sets CARGO_PKG_NAME");
+    match package.as_str() {
+        "flickmark-app" => {
+            println!("cargo:rustc-link-arg-bins={resources}");
+            println!("cargo:rustc-link-arg-tests={resources}");
+            // A DLL outside KnownDLLs loads on first use, after main limits search to System32.
+            for dll in DELAY_LOADED {
+                println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}");
+            }
+            println!("cargo:rustc-link-arg-bins=delayimp.lib");
         }
-        println!("cargo:rustc-link-arg-bins=delayimp.lib");
+        "flickmark-fieldtest" => println!("cargo:rustc-link-arg-bins={resources}"),
+        // The library's own test exe is the only thing it links.
+        "flickmark-win" => println!("cargo:rustc-link-arg={resources}"),
+        other => panic!("this build script serves no package named {other}"),
     }
 }

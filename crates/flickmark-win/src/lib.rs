@@ -5,6 +5,7 @@ mod apartment;
 pub mod capture;
 pub mod clipboard;
 pub mod crash;
+pub mod exit_question;
 mod fade;
 #[cfg(feature = "field-test")]
 pub mod field_test;

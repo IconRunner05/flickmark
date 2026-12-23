@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+# Its tests need the app's manifest, as the exe does.
+build = "../flickmark-app/build.rs"
 
 [dependencies]
 flickmark-core.workspace = true
