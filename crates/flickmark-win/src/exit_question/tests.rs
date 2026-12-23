@@ -6,6 +6,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::WM_KEYDOWN;
 
 use super::*;
+use crate::overlay::tests::screen;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
@@ -47,9 +48,12 @@ fn shown() -> Question {
     // The first read comes as the dialog is created, before it records its window; the second
     // is the first timer's, after creation has finished.
     for _ in 0..2 {
-        reads
-            .recv_timeout(DEADLINE)
-            .expect("the dialog is up within the deadline");
+        if let Err(error) = reads.recv_timeout(DEADLINE) {
+            panic!(
+                "the dialog is up within the deadline: {error:?}, answered {:?}",
+                question.answers.try_recv()
+            );
+        }
     }
     question
 }
@@ -71,6 +75,7 @@ fn post(question: &Question, message: u32, wparam: usize) {
 
 #[test]
 fn closing_ends_the_question_before_or_after_it_shows() {
+    let _screen = screen();
     // The dialog reads the bar before it records its window, so holding the first read holds
     // the question just short of showing.
     let (release, released) = channel::<()>();
@@ -97,6 +102,7 @@ fn closing_ends_the_question_before_or_after_it_shows() {
 
 #[test]
 fn enter_and_esc_answer_keep_waiting() {
+    let _screen = screen();
     for key in [VK_RETURN, VK_ESCAPE] {
         let question = shown();
         post(&question, WM_KEYDOWN, usize::from(key.0));
@@ -106,6 +112,7 @@ fn enter_and_esc_answer_keep_waiting() {
 
 #[test]
 fn quit_anyway_answers_quit_anyway() {
+    let _screen = screen();
     let question = shown();
     post(&question, TDM_CLICK_BUTTON.0 as u32, QUIT_ANYWAY as usize);
     assert_eq!(answered(&question), Answer::QuitAnyway);
@@ -113,6 +120,7 @@ fn quit_anyway_answers_quit_anyway() {
 
 #[test]
 fn the_bar_moves_to_the_work_done_as_it_grows() {
+    let _screen = screen();
     let done = Arc::new(AtomicU16::new(0));
     let (question, reads) = shown_reading(Arc::clone(&done));
     reads.recv_timeout(DEADLINE).expect("the dialog is created");

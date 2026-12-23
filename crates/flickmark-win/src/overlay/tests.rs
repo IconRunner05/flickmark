@@ -28,8 +28,9 @@ use super::*;
 use crate::capture::BgraFrame;
 
 /// An overlay, the capture panel and the countdown register system-wide hotkeys, take or
-/// test the foreground, and cover the same part of the screen, so one such test runs at a
-/// time.
+/// test the foreground, and cover the same part of the screen. The exit question takes the
+/// foreground too, and a task dialog can fail to show while another thread is starting
+/// one. So one such test runs at a time.
 static SCREEN: Mutex<()> = Mutex::new(());
 
 /// The screen, once no other such test holds it. A test that failed holding it leaves
