@@ -4,8 +4,8 @@ use flickmark_core::{IgnoredWords, Misspelling};
 use futures::channel::oneshot;
 use gpui::{App, Global};
 
-/// Where the answer to one spelling request goes, from any thread. Dropping it unsent means the
-/// request has no answer, and the editor shows nothing new.
+/// Where the answer to one request goes, from any thread. Dropping it unsent means the request
+/// has no answer, which the one awaiting it sees as `None`.
 pub struct Reply<T>(oneshot::Sender<T>);
 
 impl<T> Reply<T> {
