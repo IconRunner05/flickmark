@@ -4,6 +4,35 @@ Notable changes in each release. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Text boxes are spell-checked by Windows' own spell checker in your language. Misspelled
+  words get a wavy underline; right-click one, or press Shift+F10 or the Menu key on it, for
+  suggestions or Ignore. Settings shows how many words are ignored and can clear them.
+- A new setting, **Show captures at**, decides what 100% means in the editor. By default it
+  is now the size the capture had on the screen it came from, so a capture from a 125%
+  monitor no longer shrinks when edited on a 200% one. **Actual pixels** keeps the old one
+  capture pixel to each screen pixel.
+- The editor and the settings window open at the size of their content, also on a desktop
+  whose monitors have different scales.
+- Exit no longer cuts off a copy or save. It waits for it, and after three seconds asks
+  whether to quit anyway, with a progress bar that moves as the work is done. Quit anyway
+  removes the half-written file.
+- Copies and saves are encoded on a worker thread, so a large one no longer holds up the
+  overlay or the editor, and the overlay and thumbnail fade out without delaying a copy.
+- A program that holds one of the capture overlay's keys (AMD's Radeon Software holds
+  Ctrl+Shift+S) no longer stops the overlay from opening. Its other key for the same action
+  still works, and a tray message names any action left with none.
+- A hotkey that Windows refuses for a reason other than another program holding it now says
+  so, and tells you to restart Flickmark.
+- A Copy or Save that fails after its editor window closed is now shown in a tray message
+  instead of being dropped.
+- The capture overlay recovers when the graphics driver resets or updates while it is open.
+- The magnifier is sized for the monitor's scale, and its caption sits on two centred lines.
+- The screenshot in the editor has square corners, as it does when copied or saved.
+- Memory Flickmark frees is wiped with zeros first, and the memory a screenshot sits in is
+  left out of Windows' crash reports while it is held.
+
 ## 1.1.0 (2026-12-11)
 
 Changes from the first round of feedback. This build is still not code-signed, so it is

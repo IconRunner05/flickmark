@@ -30,6 +30,10 @@ by applying commands to its history, so every edit can be undone.
 and its result type can't be built anywhere else, so nothing can export pixels that skipped
 redaction.
 
+Copies and saves are encoded and written on worker threads, so a large save does not hold
+up the windows, and their outcome comes back to the UI thread. Exit waits for every one still running
+before it quits, and asks before giving up on any.
+
 There's no async runtime. Concurrency is GPUI's executor and plain threads with channels.
 
 ## Rules that hold everywhere
@@ -76,7 +80,8 @@ cargo test --target host-tuple -p flickmark-core -p flickmark-render
 ```
 
 Everything that needs Windows, including the editor's and the app's tests and the scan of the
-release exe, runs in GitHub Actions on `windows-latest`.
+release exe, runs in GitHub Actions on `windows-latest`. The README's
+[What it is held to](README.md#what-it-is-held-to) lists those checks.
 
 Golden images live in `tests/golden/`. After a change to the output that's meant to happen, update
 them with:
