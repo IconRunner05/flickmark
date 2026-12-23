@@ -4,7 +4,10 @@ Notable changes in each release. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 1.2.0 (2026-12-23)
+
+Spell checking, a choice of how large captures show, and a safer Exit. This build is still not
+code-signed, so it is marked as a pre-release and Windows SmartScreen asks before the first run.
 
 - Text boxes are spell-checked by Windows' own spell checker in your language. Misspelled
   words get a wavy underline; right-click one, or press Shift+F10 or the Menu key on it, for

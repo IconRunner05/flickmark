@@ -794,7 +794,7 @@ dependencies = [
 
 [[package]]
 name = "flickmark-app"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "flickmark-core",
  "flickmark-editor",
@@ -804,7 +804,7 @@ dependencies = [
 
 [[package]]
 name = "flickmark-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "thiserror 2.0.21",
  "toml",
@@ -812,7 +812,7 @@ dependencies = [
 
 [[package]]
 name = "flickmark-editor"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "flickmark-core",
  "flickmark-render",
@@ -827,7 +827,7 @@ dependencies = [
 
 [[package]]
 name = "flickmark-fieldtest"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "flickmark-editor",
  "flickmark-win",
@@ -835,7 +835,7 @@ dependencies = [
 
 [[package]]
 name = "flickmark-render"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "flickmark-core",
  "image",
@@ -845,7 +845,7 @@ dependencies = [
 
 [[package]]
 name = "flickmark-win"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "flickmark-core",
  "thiserror 2.0.21",
