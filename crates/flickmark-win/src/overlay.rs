@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use flickmark_core::{
@@ -115,7 +116,7 @@ struct Shared {
     /// The windows a window capture can pick, topmost first.
     pickable: Vec<Pickable>,
     /// Every monitor's frozen capture, shared with the app, which keeps them for the copy.
-    captures: Rc<Vec<MonitorImage>>,
+    captures: Arc<Vec<MonitorImage>>,
     monitors: Vec<Rect>,
     windows: RefCell<Vec<HWND>>,
     /// The window that shows the toolbar and answers UI Automation for it: the one the
@@ -386,7 +387,7 @@ impl Overlay {
     /// key for a reason other than another program holding it. A key another program holds
     /// does not stop it opening: see [`Overlay::unavailable_shortcuts`].
     pub fn show(
-        captures: &Rc<Vec<MonitorImage>>,
+        captures: &Arc<Vec<MonitorImage>>,
         Opening {
             selected,
             pickable,
@@ -415,7 +416,7 @@ impl Overlay {
             gesture: Cell::new(None),
             mode: Cell::new(Mode::Region { hovered: None }),
             pickable,
-            captures: Rc::clone(captures),
+            captures: Arc::clone(captures),
             monitors: captures
                 .iter()
                 .map(|capture| screen_rect(capture.bounds))

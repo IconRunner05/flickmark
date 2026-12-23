@@ -582,6 +582,7 @@ unsafe extern "system" fn window_procedure(
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::sync::Arc;
 
     use windows::Win32::UI::WindowsAndMessaging::WM_NULL;
 
@@ -595,7 +596,7 @@ mod tests {
         let warned = Rc::new(Cell::new(false));
         let heard = Rc::clone(&warned);
         let overlay = Overlay::show(
-            &Rc::new(vec![monitor()]),
+            &Arc::new(vec![monitor()]),
             Opening::default(),
             Vec::new,
             move |event| {

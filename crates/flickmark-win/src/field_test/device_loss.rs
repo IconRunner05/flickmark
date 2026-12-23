@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, TRUE};
@@ -56,7 +57,7 @@ pub fn overlay_draws_on_after_a_device_reset(wait: Duration) -> Result<Duration,
     let warnings = Rc::new(RefCell::new(Vec::new()));
     let heard = Rc::clone(&warnings);
     let overlay = Overlay::show(
-        &Rc::new(captures),
+        &Arc::new(captures),
         Opening::default(),
         Vec::new,
         move |event| {

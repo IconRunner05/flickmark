@@ -78,8 +78,9 @@ fn editor_deliver(
             &session,
             &*offload,
             output,
-            document,
+            Box::new(move |_| Ok(document)),
             Box::new(move |delivered, landing_started| {
+                let delivered = delivered.map(|(delivered, _)| delivered);
                 if let Ok(Delivered::Copied) = delivered {
                     let on_this_thread = before_worker + landing_started.elapsed();
                     timing.perf(|_| {

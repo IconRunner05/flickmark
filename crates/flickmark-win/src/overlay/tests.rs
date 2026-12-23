@@ -1,4 +1,4 @@
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use flickmark_core::TabDirection;
@@ -87,7 +87,7 @@ fn the_overlay_draws_a_frozen_capture() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&events);
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening::default(),
         Vec::new,
         move |event| {
@@ -141,7 +141,7 @@ fn closing_keeps_the_overlay_on_screen_only_with_animation_effects_on() {
     let _screen = screen();
     let animations = fade::animations_on().expect("the setting is readable");
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening::default(),
         Vec::new,
         |_| {},
@@ -165,7 +165,7 @@ fn closing_keeps_the_overlay_on_screen_only_with_animation_effects_on() {
 /// The windows `show` opens over [`monitor`], faded with a fade that records how it ended.
 fn fading_overlay() -> (Vec<HWND>, Rc<Cell<Option<bool>>>) {
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening::default(),
         Vec::new,
         |_| {},
@@ -219,7 +219,7 @@ fn a_capture_started_during_a_fade_copies_none_of_the_fading_overlay() {
     };
     let before = copy();
     let open = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening::default(),
         Vec::new,
         |_| {},
@@ -254,7 +254,7 @@ fn a_selection_change_repaints_only_the_monitors_it_reaches() {
         far
     };
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor(), far]),
+        &Arc::new(vec![monitor(), far]),
         Opening::default(),
         Vec::new,
         |_| {},
@@ -295,7 +295,7 @@ fn a_selection_change_repaints_only_the_monitors_it_reaches() {
 fn show_returns_with_every_window_painted() {
     let _screen = screen();
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening::default(),
         Vec::new,
         |_| {},
@@ -321,7 +321,7 @@ fn an_overlay_opened_with_a_selection_copies_it_on_enter() {
     let copied = Rc::new(Cell::new(None));
     let sink = Rc::clone(&copied);
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening {
             selected: Some(screen),
             ..Opening::default()
@@ -425,7 +425,7 @@ fn a_drag_on_a_monitor_left_of_and_above_the_primary_selects_in_desktop_pixels()
     let copied = Rc::new(Cell::new(None));
     let sink = Rc::clone(&copied);
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor(), above_left]),
+        &Arc::new(vec![monitor(), above_left]),
         Opening::default(),
         Vec::new,
         move |event| {
@@ -468,7 +468,7 @@ fn with_after_capture_set_to_copy_a_drawn_region_is_copied_on_release() {
     let copied = Rc::new(Cell::new(None));
     let sink = Rc::clone(&copied);
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening {
             after_selecting: AfterCapture::Copy,
             ..Opening::default()
@@ -506,7 +506,7 @@ fn with_after_capture_set_to_copy_a_window_picked_with_the_keyboard_only_selects
     let copied = Rc::new(Cell::new(false));
     let sink = Rc::clone(&copied);
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening {
             pickable: vec![Pickable {
                 frame: screen_rect(monitor().bounds),
@@ -544,7 +544,7 @@ fn the_toolbar_moves_to_the_monitor_the_pointer_moves_onto() {
     };
     let beside_bounds = beside.bounds;
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor(), beside]),
+        &Arc::new(vec![monitor(), beside]),
         Opening::default(),
         Vec::new,
         |_| {},
@@ -571,7 +571,7 @@ fn ctrl_shift_s_asks_to_save_the_selection_as() {
     let asked = Rc::new(Cell::new(None));
     let sink = Rc::clone(&asked);
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening {
             selected: Some(screen),
             ..Opening::default()
@@ -610,7 +610,7 @@ fn a_screen_reader_is_told_as_tab_moves_the_toolbar_focus() {
 
     let _screen = screen();
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening {
             selected: Some(monitor().bounds),
             ..Opening::default()
@@ -650,7 +650,7 @@ pub(super) fn press(window: HWND, key: Key) {
 fn the_toolbar_tips_come_with_the_first_move_and_say_each_name_shortcut_or_why_off() {
     let _screen = screen();
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening {
             selected: Some(monitor().bounds),
             saving_off: Some(SavingOff::ClipboardOnly),
@@ -694,7 +694,7 @@ fn the_overlay_shows_the_arrow_whatever_pointer_was_up_before_it() {
 
     let _screen = screen();
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening::default(),
         Vec::new,
         |_| {},
@@ -718,7 +718,7 @@ fn tab_and_shift_tab_move_the_toolbar_focus_past_save_while_saving_is_off() {
     let sink = Rc::clone(&chosen);
     let selected = monitor().bounds;
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening {
             selected: Some(selected),
             saving_off: Some(SavingOff::ClipboardOnly),
@@ -784,7 +784,7 @@ fn the_overlay_lets_its_keys_go_while_the_options_menu_shows() {
         frame: BgraFrame::new(800, 600, vec![128; 800 * 600 * 4]).expect("800x600 BGRA"),
     };
     let overlay = Overlay::show(
-        &Rc::new(vec![large]),
+        &Arc::new(vec![large]),
         Opening {
             selected: Some(RECT {
                 left: 100,
@@ -854,7 +854,7 @@ fn an_overlay_dropped_by_its_listener_is_freed_only_once_the_message_returns() {
         Rc::clone(&freed_during),
     );
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening::default(),
         Vec::new,
         move |_| {
@@ -880,7 +880,7 @@ fn an_overlay_dropped_by_its_listener_is_freed_only_once_the_message_returns() {
 #[test]
 fn an_overlay_given_no_monitor_says_so_and_opens_nothing() {
     let _screen = screen();
-    let shown = Overlay::show(&Rc::new(vec![]), Opening::default(), Vec::new, |_| {});
+    let shown = Overlay::show(&Arc::new(vec![]), Opening::default(), Vec::new, |_| {});
     assert!(matches!(shown, Err(Error::NoCaptures)), "{:?}", shown.err());
 }
 
@@ -890,7 +890,7 @@ fn the_toolbar_keys_are_free_again_after_esc() {
     let cancelled = Rc::new(Cell::new(false));
     let sink = Rc::clone(&cancelled);
     let overlay = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening::default(),
         Vec::new,
         move |event| {
@@ -932,7 +932,7 @@ fn opened_while_held(modifiers: HOT_KEY_MODIFIERS, key: VIRTUAL_KEY) -> (Vec<Str
     unsafe { RegisterHotKey(None, TAKEN, modifiers, u32::from(key.0)) }
         .expect("no other program holds the key");
     let shown = Overlay::show(
-        &Rc::new(vec![monitor()]),
+        &Arc::new(vec![monitor()]),
         Opening::default(),
         Vec::new,
         |_| {},

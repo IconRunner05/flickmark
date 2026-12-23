@@ -4,13 +4,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use flickmark_core::{
-    AfterCapture, CaptureMode, Delivered, DeliveryError, Document, Output, Pickable, Rect,
+    AfterCapture, Base, CaptureMode, Delivered, DeliveryError, Document, Output, Pickable, Rect,
     RgbaImage, Saving,
 };
 use flickmark_win::capture::{
     Desktop, MonitorImage, RECT, capture_desktop, draw_pointer, monitor_under_cursor,
     pickable_windows, region, screen_rect,
 };
+use flickmark_win::log::LogFailure;
 use flickmark_win::overlay::{Opening, Overlay, OverlayEvent, Stages};
 
 use crate::delivery::{Ready, land, prepare};
@@ -22,7 +23,13 @@ pub(super) type Defer = dyn Fn(Duration, Box<dyn FnOnce()>);
 /// Hands an image on to the editor or the Save As dialog.
 pub(super) type PassOn = dyn Fn(RgbaImage, Handoff);
 /// A delivery made ready on a worker, with the failure lines it would have logged.
-pub(super) type Prepared = (Result<Ready, DeliveryError>, Vec<String>);
+pub(super) type Prepared = (Result<(Ready, Document), DeliveryError>, Vec<String>);
+/// Makes a delivery's document on its worker, logging a failure there.
+pub(super) type MakeDocument =
+    Box<dyn FnOnce(LogFailure) -> Result<Document, DeliveryError> + Send>;
+/// What a delivery does on this thread once landed: its outcome with its document, and when
+/// its landing began.
+pub(super) type Delivering = Box<dyn FnOnce(Result<(Delivered, Document), DeliveryError>, Instant)>;
 /// A delivery's work for a worker thread.
 pub(super) type Work = Box<dyn FnOnce() -> Prepared + Send>;
 /// What GPUI's thread does with a delivery once its work is done.
@@ -101,7 +108,7 @@ fn plan(
 /// it; a plan that copies or edits with no overlay is carried out here, and gives None.
 fn overlay_or_at_once(
     session: &Rc<Session>,
-    captures: &[MonitorImage],
+    captures: &Arc<Vec<MonitorImage>>,
     planned: Plan,
     defer: &Rc<Defer>,
     pass_on: &Rc<PassOn>,
@@ -193,6 +200,7 @@ pub(super) fn capture(
         return;
     };
     stage("screen_copied");
+    let captures = Arc::new(captures);
     let under_pointer = || match monitor_under_cursor(&captures) {
         Ok(monitor) => Some(monitor),
         Err(error) => {
@@ -225,8 +233,7 @@ pub(super) fn capture(
     // Listed before the overlay opens, so the list never holds it.
     let pickable = listed_windows(session, &captures);
     stage("windows_listed");
-    let captures = Rc::new(captures);
-    let frozen = Rc::clone(&captures);
+    let frozen = Arc::clone(&captures);
     let saving_off = match session.policy.saving() {
         Saving::Off(off) => Some(*off),
         Saving::Allowed { .. } => None,
@@ -292,7 +299,7 @@ fn opening_line(stages: &Stages) -> String {
 /// other event closes it once its window procedure has returned.
 fn overlay_listener(
     session: &Rc<Session>,
-    frozen: Rc<Vec<MonitorImage>>,
+    frozen: Arc<Vec<MonitorImage>>,
     defer: Rc<Defer>,
     pass_on: Rc<PassOn>,
     offload: Rc<Offload>,
@@ -319,7 +326,7 @@ fn overlay_listener(
         let closing = Rc::clone(&finishing);
         let pass_on = Rc::clone(&pass_on);
         let sampling = Rc::clone(&defer);
-        let frozen = Rc::clone(&frozen);
+        let frozen = Arc::clone(&frozen);
         let offload = Rc::clone(&offload);
         defer(
             Duration::ZERO,
@@ -460,10 +467,11 @@ fn thumbnail_of(
 // The selection becomes a document with nothing drawn on it, so the overlay delivers through
 // the same path as the editor. The flatten, encodings and file write run on a worker; the
 // clipboard write lands on this thread, after every delivery asked for before it, and then
-// `then` gets the image delivered. `asked` is when the user chose Copy or Save.
+// `then` gets the image delivered. The region is cut on the worker too, from the frozen
+// frames the overlay shares with it. `asked` is when the user chose Copy or Save.
 fn finish(
     session: &Rc<Session>,
-    captures: &[MonitorImage],
+    captures: &Arc<Vec<MonitorImage>>,
     selected: RECT,
     output: Output,
     asked: Instant,
@@ -472,14 +480,7 @@ fn finish(
 ) {
     let started = Instant::now();
     let counted = ALLOCATOR.large_allocations();
-    let image = match region(captures, selected) {
-        Ok(image) => Arc::new(image),
-        Err(error) => {
-            session.warn(Warning::Failed("The capture did not finish", &error));
-            return;
-        }
-    };
-    let document = Document::new(Arc::clone(&image));
+    let captures = Arc::clone(captures);
     let landing = Rc::clone(session);
     // Time this thread spends on the delivery, set against `asked` in the copy line.
     let before_worker = started.elapsed();
@@ -487,12 +488,22 @@ fn finish(
         session,
         offload,
         output,
-        document,
+        Box::new(move |log| {
+            let image = region(&captures, selected).map_err(|error| {
+                log("capture not_cut", &error);
+                DeliveryError::ImageNotMade
+            })?;
+            Ok(Document::new(Arc::new(image)))
+        }),
         Box::new(move |delivered, landing_started| {
-            let event = match &delivered {
-                Ok(Delivered::Copied) => "copy copied_ms",
-                Ok(Delivered::Saved(_)) => "save saved_ms",
-                Err(error) => return landing.warn(Warning::Refused(error)),
+            let (event, document) = match delivered {
+                Ok((Delivered::Copied, document)) => ("copy copied_ms", document),
+                Ok((Delivered::Saved(_), document)) => ("save saved_ms", document),
+                Err(error) => return landing.warn(Warning::Refused(&error)),
+            };
+            let image = match document.base() {
+                Base::Rgba(image) => Arc::clone(image),
+                Base::Bgra(_) => unreachable!("the overlay cuts its region as RGBA"),
             };
             let on_this_thread = before_worker + landing_started.elapsed();
             landing.perf(|_| {
@@ -508,14 +519,15 @@ fn finish(
     );
 }
 
-/// Makes `output` of `document` ready on a worker, then lands it on this thread after every
-/// delivery asked for before it, and gives `landed` the outcome and when its landing began.
+/// Makes the document `made` gives on a worker, and `output` of it ready there, then lands it on
+/// this thread after every delivery asked for before it, and gives `landed` the outcome with
+/// the document, and when its landing began.
 pub(super) fn deliver_on_worker(
     session: &Rc<Session>,
     offload: &Offload,
     output: Output,
-    document: Document,
-    landed: Box<dyn FnOnce(Result<Delivered, DeliveryError>, Instant)>,
+    made: MakeDocument,
+    landed: Delivering,
 ) {
     let settings = session.saving_settings();
     let saving = session.policy.saving().clone();
@@ -525,7 +537,10 @@ pub(super) fn deliver_on_worker(
         Box::new(move || {
             let logged = RefCell::new(Vec::new());
             let log = |event, error: &_| logged.borrow_mut().push(failure_line(event, error));
-            let ready = prepare(output, &document, &settings, &saving, &log);
+            let ready = made(&log).and_then(|document| {
+                let ready = prepare(output, &document, &settings, &saving, &log)?;
+                Ok((ready, document))
+            });
             (ready, logged.into_inner())
         }),
         Box::new(move |(ready, logged)| {
@@ -538,7 +553,9 @@ pub(super) fn deliver_on_worker(
                         session.log_line("delivery", |_| line);
                     }
                     let log = |event, error: &_| session.log_failure("delivery", event, error);
-                    landed(ready.and_then(|ready| land(ready, &log)), landing_started);
+                    let delivered =
+                        ready.and_then(|(ready, document)| Ok((land(ready, &log)?, document)));
+                    landed(delivered, landing_started);
                 }),
             );
         }),
@@ -548,6 +565,7 @@ pub(super) fn deliver_on_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::{events_logged, logging_session};
 
     const MONITOR: RECT = RECT {
         left: -1920,
@@ -711,5 +729,82 @@ mod tests {
             ..across
         };
         assert_eq!(remembered(true, Some(below), [MONITOR, right]), None);
+    }
+
+    const SMALL: RECT = RECT {
+        left: 0,
+        top: 0,
+        right: 4,
+        bottom: 4,
+    };
+
+    fn frozen_frame() -> MonitorImage {
+        let frame = flickmark_win::capture::BgraFrame::new(4, 4, (0..64).collect());
+        MonitorImage {
+            bounds: SMALL,
+            frame: frame.expect("a 4x4 frame"),
+        }
+    }
+
+    /// Finishes a copy of `selected` from one 4x4 frozen frame with the work held back, and
+    /// gives how many holders the frames had before the work ran, what the delivery handed on,
+    /// and the log.
+    fn finished_copy(test: &str, selected: RECT) -> (usize, Option<RgbaImage>, Vec<String>) {
+        let (session, folder) = logging_session(test);
+        let captures = Arc::new(vec![frozen_frame()]);
+        let handed: Rc<RefCell<Vec<(Work, Landing)>>> = Rc::default();
+        let holding = Rc::clone(&handed);
+        let offload = move |work, landing| holding.borrow_mut().push((work, landing));
+        let delivered = Rc::new(RefCell::new(None));
+        let into = Rc::clone(&delivered);
+        let then = Box::new(move |image: Arc<RgbaImage>| *into.borrow_mut() = Some(image));
+        finish(
+            &session,
+            &captures,
+            selected,
+            Output::Copy,
+            Instant::now(),
+            &offload,
+            then,
+        );
+        let holders = Arc::strong_count(&captures);
+        let (work, landing) = handed.borrow_mut().pop().expect("the work is handed on");
+        landing(
+            std::thread::spawn(work)
+                .join()
+                .expect("the work does not panic"),
+        );
+        let image = delivered.borrow_mut().take().map(Arc::unwrap_or_clone);
+        (holders, image, events_logged(session, &folder))
+    }
+
+    #[test]
+    fn an_overlay_copy_cuts_its_region_on_the_worker_from_the_shared_frozen_frames() {
+        let (holders, image, _) = finished_copy("region-on-worker", SMALL);
+        assert_eq!(holders, 2, "the worker holds the frozen frames to cut from");
+        let captures = [frozen_frame()];
+        assert_eq!(
+            image,
+            Some(region(&captures, SMALL).expect("the region cuts"))
+        );
+    }
+
+    #[test]
+    fn an_overlay_copy_of_a_region_that_will_not_cut_is_refused_and_logged() {
+        let empty = RECT { right: 0, ..SMALL };
+        let (_, image, logged) = finished_copy("region-not-cut", empty);
+        assert_eq!(image, None);
+        assert!(
+            logged
+                .iter()
+                .any(|line| line.starts_with("delivery capture not_cut")),
+            "{logged:?}"
+        );
+        assert!(
+            logged
+                .iter()
+                .any(|line| line == "warn refused ImageNotMade"),
+            "{logged:?}"
+        );
     }
 }

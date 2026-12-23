@@ -8,7 +8,7 @@ pub mod spelling;
 use std::error::Error as _;
 use std::path::PathBuf;
 use std::process::exit;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -192,7 +192,7 @@ pub fn check_toolbar<Heard: Send + 'static>(
             frame: BgraFrame::new(800, 600, vec![128; 800 * 600 * 4]).expect("800x600 BGRA"),
         };
         let shown = Overlay::show(
-            &Rc::new(vec![monitor]),
+            &Arc::new(vec![monitor]),
             Opening {
                 selected: Some(SELECTED),
                 saving_off,

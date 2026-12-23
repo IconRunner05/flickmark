@@ -115,6 +115,7 @@ impl Shared {
 mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
+    use std::sync::Arc;
 
     use windows::Win32::Foundation::LPARAM;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -140,7 +141,7 @@ mod tests {
         let copied = Rc::new(RefCell::new(Vec::new()));
         let sink = Rc::clone(&copied);
         let overlay = Overlay::show(
-            &Rc::new(vec![monitor()]),
+            &Arc::new(vec![monitor()]),
             Opening {
                 pickable,
                 ..Opening::default()
@@ -320,7 +321,7 @@ mod tests {
             title: "Notes".to_owned(),
         }];
         let overlay = Overlay::show(
-            &Rc::new(vec![desktop]),
+            &Arc::new(vec![desktop]),
             Opening {
                 pickable,
                 ..Opening::default()
