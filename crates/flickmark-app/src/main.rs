@@ -3,7 +3,7 @@
 // eprintln stays readable while developing.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::num::NonZeroIsize;
@@ -39,6 +39,7 @@ mod delivery;
 mod editor;
 mod memory;
 mod panel;
+mod quitting;
 mod settings_window;
 mod spelling;
 mod thumbnail;
@@ -193,15 +194,7 @@ fn on_tray_request(app: &AsyncApp, session: Rc<Session>, request: Request) {
                 Request::EditLastCapture => return thumbnail::edit_last(&session, &pass_on),
                 Request::SaveLastCapture => return thumbnail::save_last(&session),
                 Request::OpenSettings => return open_settings(cx, &session),
-                Request::Exit => {
-                    // A Save or copy asked for before Exit still lands, and a Save leaves no
-                    // partial file behind.
-                    return session.delivery_order.once_all_landed(Box::new(move || {
-                        quitter
-                            .spawn(async move |cx| cx.update(|cx| cx.quit()))
-                            .detach();
-                    }));
-                }
+                Request::Exit => return quitting::exit_asked(&quitter, &session, defer),
             };
             capture(&session, shot, asked, defer, pass_on, offload);
         });
@@ -399,6 +392,8 @@ struct Session {
     clipboard_turns: delivery::ClipboardTurns,
     /// The partial files of saves still writing on a worker.
     partial_files: Arc<PartialFiles>,
+    /// Exit, from the first time the user chose it.
+    exit: OnceCell<Rc<quitting::Exit>>,
     /// Shortcuts the user has been told another program holds, so each is said once a run.
     shortcuts_told: RefCell<BTreeSet<String>>,
     /// Open only under `--log`. Shared with the tray's callback, which can outlive the
@@ -424,6 +419,7 @@ impl Session {
             delivery_order: delivery::DeliveryOrder::default(),
             clipboard_turns: delivery::ClipboardTurns::default(),
             partial_files: Arc::default(),
+            exit: OnceCell::new(),
             devices: RefCell::new(Devices::default()),
             log,
         }
@@ -431,10 +427,7 @@ impl Session {
 
     /// A save being asked for now, its partial file recorded where Exit can abandon it.
     fn save_asked(&self) -> delivery::Ask {
-        delivery::Ask::Save {
-            written: Arc::default(),
-            partials: Arc::clone(&self.partial_files),
-        }
+        delivery::Ask::Save(Arc::clone(&self.partial_files))
     }
 
     /// The settings a save uses: the user's, with the policy's folder and format where it sets

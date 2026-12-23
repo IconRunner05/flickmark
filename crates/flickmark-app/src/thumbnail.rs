@@ -8,7 +8,7 @@ use flickmark_win::thumbnail::{self, Dragged, Thumbnail, ThumbnailEvent};
 use flickmark_win::tray::LastCaptureItems;
 
 use crate::capture::{Defer, Handoff, PassOn};
-use crate::delivery::{deliver, dragged};
+use crate::delivery::{Progress, deliver, dragged};
 use crate::{Session, Warning};
 
 /// The thumbnail on screen and the capture it holds, dropped together when it closes.
@@ -112,6 +112,7 @@ pub(super) fn save_last(session: &Rc<Session>) {
     };
     let saved = deliver(
         session.save_asked(),
+        &Progress::default(),
         &Document::new(image),
         &session.saving_settings(),
         session.policy.saving(),

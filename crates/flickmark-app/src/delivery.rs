@@ -1,10 +1,12 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 
-use flickmark_core::{Delivered, DeliveryError, Document, RgbaImage, SaveFormat, Saving, Settings};
+use flickmark_core::{
+    Delivered, DeliveryError, Document, Output, RgbaImage, SaveFormat, Saving, Settings,
+};
 use flickmark_render::{
     Flattened, Format, clipboard_bitmap_size, encode, flatten, write_clipboard_bitmap,
 };
@@ -21,42 +23,77 @@ pub(crate) static FILE_NAME_TEMPLATE: LazyLock<Template> = LazyLock::new(|| {
 });
 
 /// A delivery asked for. A copy holds its turn at the clipboard from the moment it is asked;
-/// a save adds each piece of its file to `written` as it writes it, and records its partial
-/// file in `partials` while the file exists.
+/// a save records its partial file in the `PartialFiles` while the file exists.
 pub(crate) enum Ask {
     Copy(ClipboardTurn),
-    Save {
-        written: Arc<AtomicU64>,
-        partials: Arc<PartialFiles>,
-    },
+    Save(Arc<PartialFiles>),
+}
+
+/// How far a delivery has got: its steps done, and a save's bytes written in its last step.
+#[derive(Default)]
+pub(crate) struct Progress {
+    steps: AtomicU32,
+    written: AtomicU64,
+    to_write: AtomicU64,
+}
+
+/// A delivery's steps: its document made, flattened, encoded, and copied or saved.
+const STEPS: u32 = 4;
+/// A delivery done, in thousandths.
+const WHOLE: u64 = 1000;
+
+impl Progress {
+    /// One more of the delivery's steps is done.
+    pub(crate) fn stepped(&self) {
+        self.steps.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The delivery's share done, in thousandths.
+    fn done(&self) -> u64 {
+        let steps = u64::from(self.steps.load(Ordering::Relaxed).min(STEPS));
+        let to_write = self.to_write.load(Ordering::Relaxed);
+        let writing = if steps < u64::from(STEPS) && to_write > 0 {
+            self.written.load(Ordering::Relaxed).min(to_write) * WHOLE / to_write
+        } else {
+            0
+        };
+        (steps * WHOLE + writing) / u64::from(STEPS)
+    }
 }
 
 /// Flattens `document`, redaction included, and copies it or saves it in the
 /// configured folder and format. The overlay and the editor both finish here, on a worker:
 /// a copy writes the clipboard once every copy asked before it has written or failed.
 /// A save the organisation's policy turns off is refused before anything is drawn.
-/// What Windows said of a failure goes to `log`.
+/// Each step done goes to `progress`. What Windows said of a failure goes to `log`.
 pub(crate) fn deliver(
     ask: Ask,
+    progress: &Progress,
     document: &Document,
     settings: &Settings,
     saving: &Saving,
     log: LogFailure,
 ) -> Result<Delivered, DeliveryError> {
-    if let (Ask::Save { .. }, Saving::Off(off)) = (&ask, saving) {
+    if let (Ask::Save(_), Saving::Off(off)) = (&ask, saving) {
         return Err(DeliveryError::SavingOff(*off));
     }
     let image = flattened(document, log)?;
-    match ask {
+    progress.stepped();
+    let delivered = match ask {
         Ask::Copy(turn) => {
             let bitmap = clipboard_bitmap(&image, log)?;
             let png = encode(&image, Format::Png).map_err(|error| from_render(&error, log))?;
+            progress.stepped();
             turn.write(bitmap, &png, log)?;
-            Ok(Delivered::Copied)
+            Delivered::Copied
         }
-        Ask::Save { written, partials } => {
+        Ask::Save(partials) => {
             let (format, extension) = encoding(settings.save_format);
             let bytes = encode(&image, format).map_err(|error| from_render(&error, log))?;
+            progress.stepped();
+            progress
+                .to_write
+                .store(bytes.len() as u64, Ordering::Relaxed);
             let folder = save::save_folder(settings.save_folder.as_deref())
                 .map_err(|error| from_folder(error, log))?;
             save::save(
@@ -66,15 +103,17 @@ pub(crate) fn deliver(
                 extension,
                 &bytes,
                 &Writing {
-                    written: &written,
+                    written: &progress.written,
                     partials: &partials,
                 },
                 log,
             )
             .map(Delivered::Saved)
-            .map_err(|error| from_save(error, &folder, log))
+            .map_err(|error| from_save(error, &folder, log))?
         }
-    }
+    };
+    progress.stepped();
+    Ok(delivered)
 }
 
 /// Copies' turns at the clipboard. Workers make copies ready side by side, and each copy
@@ -196,14 +235,39 @@ pub(crate) struct DeliveryOrder {
     landed: Cell<u64>,
     waiting: RefCell<BTreeMap<u64, Box<dyn FnOnce()>>>,
     once_all_landed: RefCell<Option<Box<dyn FnOnce()>>>,
+    /// What each delivery still out is, by its place.
+    out: RefCell<BTreeMap<u64, Output>>,
+    /// How far each delivery asked since the last time all had landed has got, landed or not,
+    /// so the share done never falls as one lands.
+    progress: Arc<Mutex<Vec<Arc<Progress>>>>,
 }
 
 impl DeliveryOrder {
-    /// The place in line of a delivery being asked for now.
-    pub(crate) fn ask(&self) -> u64 {
+    /// The place in line of an `output` being asked for now, and where its worker counts how
+    /// far it has got.
+    pub(crate) fn ask(&self, output: Output) -> (u64, Arc<Progress>) {
         let place = self.asked.get();
         self.asked.set(place + 1);
-        place
+        self.out.borrow_mut().insert(place, output);
+        let progress = Arc::<Progress>::default();
+        lock_progress(&self.progress).push(Arc::clone(&progress));
+        (place, progress)
+    }
+
+    /// What the deliveries still out are, one entry each.
+    pub(crate) fn out(&self) -> Vec<Output> {
+        self.out.borrow().values().copied().collect()
+    }
+
+    /// Reads, from any thread, the share done of every delivery asked since the last time all
+    /// had landed, in thousandths.
+    pub(crate) fn share_done(&self) -> impl Fn() -> u64 + Send + 'static {
+        let progress = Arc::clone(&self.progress);
+        move || {
+            let progress = lock_progress(&progress);
+            let total: u64 = progress.iter().map(|delivery| delivery.done()).sum();
+            total.checked_div(progress.len() as u64).unwrap_or(WHOLE)
+        }
     }
 
     /// Lands the delivery at `place` once every earlier one has landed, and every later one
@@ -216,9 +280,11 @@ impl DeliveryOrder {
                 break;
             };
             self.landed.set(next + 1);
+            self.out.borrow_mut().remove(&next);
             land();
         }
         if self.all_landed() {
+            lock_progress(&self.progress).clear();
             let then = self.once_all_landed.borrow_mut().take();
             if let Some(then) = then {
                 then();
@@ -239,6 +305,14 @@ impl DeliveryOrder {
     fn all_landed(&self) -> bool {
         self.landed.get() == self.asked.get()
     }
+}
+
+fn lock_progress(
+    progress: &Mutex<Vec<Arc<Progress>>>,
+) -> std::sync::MutexGuard<'_, Vec<Arc<Progress>>> {
+    progress
+        .lock()
+        .expect("no thread panics reading the deliveries' progress")
 }
 
 /// What a drag from the thumbnail offers: `image` as a PNG named as Save names one,
@@ -434,7 +508,7 @@ mod tests {
     fn deliveries_land_in_the_order_they_were_asked_for_whatever_order_they_finish_in() {
         let delivery_order = DeliveryOrder::default();
         let landed = std::rc::Rc::new(RefCell::new(Vec::new()));
-        let places: Vec<u64> = (0..3).map(|_| delivery_order.ask()).collect();
+        let places: Vec<u64> = (0..3).map(|_| delivery_order.ask(Output::Copy).0).collect();
         for place in [places[2], places[0], places[1]] {
             let into = std::rc::Rc::clone(&landed);
             delivery_order.arrived(place, Box::new(move || into.borrow_mut().push(place)));
@@ -453,7 +527,7 @@ mod tests {
         let delivery_order = DeliveryOrder::default();
         let ran = std::rc::Rc::new(Cell::new(0));
         let counted = std::rc::Rc::clone(&ran);
-        let places: Vec<u64> = (0..2).map(|_| delivery_order.ask()).collect();
+        let places: Vec<u64> = (0..2).map(|_| delivery_order.ask(Output::Copy).0).collect();
         delivery_order.once_all_landed(Box::new(move || counted.set(counted.get() + 1)));
         delivery_order.arrived(places[1], Box::new(|| {}));
         assert_eq!(ran.get(), 0, "it ran with the first delivery still out");
@@ -464,12 +538,45 @@ mod tests {
         assert_eq!(ran.get(), 2, "with nothing out it did not run at once");
     }
 
+    #[test]
+    fn the_share_done_counts_steps_and_bytes_and_never_falls_as_a_delivery_lands() {
+        let order = DeliveryOrder::default();
+        let share_done = order.share_done();
+        let (save_place, save) = order.ask(Output::Save);
+        let (copy_place, _) = order.ask(Output::Copy);
+        assert_eq!(share_done(), 0);
+        for _ in 0..3 {
+            save.stepped();
+        }
+        save.to_write.store(100, Ordering::Relaxed);
+        save.written.store(50, Ordering::Relaxed);
+        assert_eq!(
+            share_done(),
+            875 / 2,
+            "the bytes written did not move the share"
+        );
+        save.stepped();
+        order.arrived(save_place, Box::new(|| {}));
+        assert_eq!(order.out(), [Output::Copy], "the landed save is still out");
+        assert_eq!(share_done(), WHOLE / 2, "the share fell as the save landed");
+        order.arrived(copy_place, Box::new(|| {}));
+        assert_eq!(order.out(), [], "the landed copy is still out");
+        assert_eq!(
+            share_done(),
+            WHOLE,
+            "with nothing out the share is not whole"
+        );
+        let (_, _) = order.ask(Output::Copy);
+        assert_eq!(
+            share_done(),
+            0,
+            "a new Exit counted deliveries that had landed"
+        );
+    }
+
     /// A save that nothing counts or abandons.
     fn unwatched_save() -> Ask {
-        Ask::Save {
-            written: Arc::default(),
-            partials: Arc::default(),
-        }
+        Ask::Save(Arc::default())
     }
 
     const NO_POLICY: Saving = Saving::Allowed {
@@ -540,6 +647,7 @@ mod tests {
                 let started = Instant::now();
                 let copied = deliver(
                     Ask::Copy(turns.ticket()),
+                    &Progress::default(),
                     &document,
                     &Settings::default(),
                     &NO_POLICY,
@@ -584,6 +692,7 @@ mod tests {
         let (turns, written) = recording_turns();
         let copied = deliver(
             Ask::Copy(turns.ticket()),
+            &Progress::default(),
             &document,
             &Settings::default(),
             &NO_POLICY,
@@ -601,6 +710,7 @@ mod tests {
         let later_copy = std::thread::spawn(move || {
             deliver(
                 Ask::Copy(later),
+                &Progress::default(),
                 &gray(200),
                 &Settings::default(),
                 &NO_POLICY,
@@ -617,6 +727,7 @@ mod tests {
         }
         let copied = deliver(
             Ask::Copy(earlier),
+            &Progress::default(),
             &gray(10),
             &Settings::default(),
             &NO_POLICY,
@@ -652,6 +763,7 @@ mod tests {
         let after_copy = std::thread::spawn(move || {
             deliver(
                 Ask::Copy(after),
+                &Progress::default(),
                 &gray(200),
                 &Settings::default(),
                 &NO_POLICY,
@@ -670,6 +782,7 @@ mod tests {
             .expect("a turn given up waits for the one ahead of it");
         let copied = deliver(
             Ask::Copy(ahead),
+            &Progress::default(),
             &gray(10),
             &Settings::default(),
             &NO_POLICY,
@@ -762,9 +875,11 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("flickmark-deliver-{}", std::process::id()));
         std::fs::create_dir_all(&folder).expect("the test folder is created");
         let document = redacted_document();
+        let progress = Progress::default();
         let settings = settings_saving_to(folder.to_str().expect("a UTF-8 temp path"));
         let Ok(Delivered::Saved(path)) = deliver(
             unwatched_save(),
+            &progress,
             &document,
             &settings,
             &NO_POLICY,
@@ -773,6 +888,18 @@ mod tests {
             panic!("the save did not deliver a file");
         };
         let written = std::fs::read(&path).expect("the saved file is readable");
+        assert_eq!(
+            progress.written.load(Ordering::Relaxed),
+            written.len() as u64,
+            "the bytes written were not counted"
+        );
+        // The document came made, so its three steps here and the whole of its last step's write
+        // count as a whole delivery.
+        assert_eq!(
+            progress.done(),
+            WHOLE,
+            "a save did not step past flattening, encoding and writing"
+        );
         std::fs::remove_dir_all(&folder).expect("the test folder is removable");
         let masks = text::masks(&document).expect("the document has no text to draw");
         let flattened = flatten(&document, &masks).expect("the document flattens");
@@ -806,6 +933,7 @@ mod tests {
         let settings = settings_saving_to(folder.to_str().expect("a UTF-8 temp path"));
         let saved = deliver(
             unwatched_save(),
+            &Progress::default(),
             &document,
             &settings,
             &NO_POLICY,
@@ -836,6 +964,7 @@ mod tests {
         assert_eq!(
             deliver(
                 unwatched_save(),
+                &Progress::default(),
                 &document,
                 &settings_saving_to("Shots"),
                 &NO_POLICY,
@@ -851,6 +980,7 @@ mod tests {
         assert_eq!(
             deliver(
                 unwatched_save(),
+                &Progress::default(),
                 &document,
                 &settings,
                 &NO_POLICY,
@@ -869,7 +999,14 @@ mod tests {
         let settings = settings_saving_to(folder.to_str().expect("a UTF-8 temp path"));
         let off = Saving::Off(SavingOff::ClipboardOnly);
         assert_eq!(
-            deliver(unwatched_save(), &document, &settings, &off, &|_, _| {}),
+            deliver(
+                unwatched_save(),
+                &Progress::default(),
+                &document,
+                &settings,
+                &off,
+                &|_, _| {}
+            ),
             Err(DeliveryError::SavingOff(SavingOff::ClipboardOnly))
         );
         assert_eq!(

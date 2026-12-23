@@ -531,7 +531,7 @@ pub(super) fn deliver_on_worker(
 ) {
     let settings = session.saving_settings();
     let saving = session.policy.saving().clone();
-    let place = session.delivery_order.ask();
+    let (place, progress) = session.delivery_order.ask(output);
     let ask = match output {
         Output::Copy => Ask::Copy(session.clipboard_turns.ticket()),
         Output::Save => session.save_asked(),
@@ -542,7 +542,8 @@ pub(super) fn deliver_on_worker(
             let logged = RefCell::new(Vec::new());
             let log = |event, error: &_| logged.borrow_mut().push(failure_line(event, error));
             let delivered = made(&log).and_then(|document| {
-                let delivered = deliver(ask, &document, &settings, &saving, &log)?;
+                progress.stepped();
+                let delivered = deliver(ask, &progress, &document, &settings, &saving, &log)?;
                 Ok((delivered, document))
             });
             (delivered, logged.into_inner())
