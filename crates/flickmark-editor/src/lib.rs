@@ -10,6 +10,7 @@ mod frost;
 mod icons;
 mod menu;
 mod placement;
+mod reply;
 mod restricted_platform;
 mod settings_window;
 mod shape_menu;
@@ -43,9 +44,10 @@ pub use crate::editor_window::{
 };
 use crate::icons::Icons;
 pub use crate::placement::follow_capture_display_size;
+pub use crate::reply::{Reply, request};
 use crate::restricted_platform::RestrictedPlatform;
 pub use crate::settings_window::{StartWithWindows, follow_settings_opener, open_settings};
-pub use crate::spelling::{Reply, request, use_spelling};
+pub use crate::spelling::use_spelling;
 #[cfg(feature = "drift-test")]
 pub use crate::text::em_widths;
 pub use crate::theme::{WindowSurface, follow_window_surface};

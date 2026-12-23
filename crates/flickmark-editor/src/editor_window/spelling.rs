@@ -4,8 +4,9 @@ use flickmark_core::{Fix, IgnoreRefusal, Misspelling};
 use gpui::{Context, Pixels, Point, Window};
 
 use super::{EditorView, edit_refusal};
+use crate::reply::request;
 use crate::spell_menu::{SpellMenu, SpellPick, choices};
-use crate::spelling::{Spelling, request};
+use crate::spelling::Spelling;
 
 const IGNORED_WORDS_FULL: &str = "The list of ignored words is full. To ignore more words, use \
     Clear ignored words in Settings.";
