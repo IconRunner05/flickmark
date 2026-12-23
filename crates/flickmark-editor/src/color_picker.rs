@@ -40,8 +40,7 @@ fn remember_recent(color: Color, cx: &mut App) {
 
 fn recent_colors(cx: &App) -> Vec<Color> {
     cx.try_global::<RecentColors>()
-        .map(|recent| recent.0.clone())
-        .unwrap_or_default()
+        .map_or_default(|recent| recent.0.clone())
 }
 
 /// Which page of the colour popup is open.

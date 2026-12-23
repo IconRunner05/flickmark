@@ -74,8 +74,7 @@ pub fn remember_looks(cx: &mut App, looks: Looks, on_changed: impl Fn(&Looks, &m
 
 fn remembered_looks(cx: &App) -> Looks {
     cx.try_global::<RememberedLooks>()
-        .map(|remembered| remembered.looks.clone())
-        .unwrap_or_default()
+        .map_or_default(|remembered| remembered.looks.clone())
 }
 
 fn looks_changed(looks: &Looks, cx: &mut App) {
