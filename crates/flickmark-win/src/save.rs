@@ -3,6 +3,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -45,6 +46,8 @@ const RESERVED_NAMES: [&str; 28] = [
     "LPT\u{b3}",
 ];
 const MOST_COLLISIONS: u32 = 10_000;
+/// The most a save writes in one call, so the bytes written can be counted while it writes.
+const WRITE_PIECE: usize = 1 << 20;
 
 /// A local wall-clock moment, the only input a file-name template reads besides `{n}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,7 +198,9 @@ pub(crate) fn known_folder(id: GUID, flags: KNOWN_FOLDER_FLAG) -> windows::core:
 
 /// Writes `bytes` to `folder` under a name built from `template` and `extension`, never
 /// replacing an existing file, and returns the path written. The file appears whole
-/// or not at all. A partial file that cannot be removed goes to `log`.
+/// or not at all. Each piece written is added to `written`, which has grown by
+/// `bytes.len()` once every byte is in the file. A partial file that cannot be removed goes to
+/// `log`.
 ///
 /// # Errors
 ///
@@ -206,12 +211,14 @@ pub fn save(
     stamp: Stamp,
     extension: &str,
     bytes: &[u8],
+    written: &AtomicU64,
     log: LogFailure,
 ) -> Result<PathBuf, SaveError> {
     let partial = write_partial(
         folder,
         &offered_name(template, stamp, extension)?,
         bytes,
+        written,
         log,
     )?;
     let published = publish(folder, template, stamp, extension, &partial);
@@ -268,7 +275,14 @@ pub fn replace(path: &Path, bytes: &[u8], log: LogFailure) -> Result<(), SaveErr
     let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(SaveError::UnsafeName(path.display().to_string()));
     };
-    let partial = write_partial(folder, &name.to_string_lossy(), bytes, log)?;
+    // Save As writes on the UI thread, so nothing reads how far it has got.
+    let partial = write_partial(
+        folder,
+        &name.to_string_lossy(),
+        bytes,
+        &AtomicU64::new(0),
+        log,
+    )?;
     fs::rename(&partial, path).map_err(|error| {
         remove_partial(&partial, log);
         SaveError::Write(error)
@@ -285,6 +299,7 @@ fn write_partial(
     folder: &Path,
     name: &str,
     bytes: &[u8],
+    written: &AtomicU64,
     log: LogFailure,
 ) -> Result<PathBuf, SaveError> {
     for attempt in 1..=MOST_COLLISIONS {
@@ -295,7 +310,8 @@ fn write_partial(
             .open(&partial)
         {
             Ok(mut file) => {
-                return match file.write_all(bytes).and_then(|()| file.sync_all()) {
+                let wrote = write_counted(&mut file, bytes, written).and_then(|()| file.sync_all());
+                return match wrote {
                     Ok(()) => Ok(partial),
                     Err(error) => {
                         drop(file);
@@ -309,6 +325,14 @@ fn write_partial(
         }
     }
     Err(SaveError::NoFreeName(name.to_owned()))
+}
+
+fn write_counted(file: &mut impl Write, bytes: &[u8], written: &AtomicU64) -> io::Result<()> {
+    for piece in bytes.chunks(WRITE_PIECE) {
+        file.write_all(piece)?;
+        written.fetch_add(piece.len() as u64, Ordering::Relaxed);
+    }
+    Ok(())
 }
 
 /// Moves the finished partial file to the first free name. The move fails if the name exists,
@@ -487,9 +511,36 @@ mod tests {
         let folder = empty_folder("collide");
         let shot = Template::parse("Shot").expect("no fields");
         let log: LogFailure = &|event, error| panic!("{event} was logged: {error}");
-        let first = save(&folder, &shot, STAMP, "png", b"first", log).expect("first save");
-        let second = save(&folder, &shot, STAMP, "png", b"second", log).expect("second save");
-        let third = save(&folder, &shot, STAMP, "png", b"third", log).expect("third save");
+        let first = save(
+            &folder,
+            &shot,
+            STAMP,
+            "png",
+            b"first",
+            &AtomicU64::new(0),
+            log,
+        )
+        .expect("first save");
+        let second = save(
+            &folder,
+            &shot,
+            STAMP,
+            "png",
+            b"second",
+            &AtomicU64::new(0),
+            log,
+        )
+        .expect("second save");
+        let third = save(
+            &folder,
+            &shot,
+            STAMP,
+            "png",
+            b"third",
+            &AtomicU64::new(0),
+            log,
+        )
+        .expect("third save");
         let names: Vec<_> = [&first, &second, &third]
             .map(|path| {
                 path.file_name()
@@ -517,7 +568,16 @@ mod tests {
             .join("c".repeat(120));
         fs::create_dir_all(&deep).expect("the deep folder is created");
         let shot = Template::parse("Shot").expect("no fields");
-        let path = save(&deep, &shot, STAMP, "png", b"deep", &|_, _| {}).expect("the save");
+        let path = save(
+            &deep,
+            &shot,
+            STAMP,
+            "png",
+            b"deep",
+            &AtomicU64::new(0),
+            &|_, _| {},
+        )
+        .expect("the save");
         assert_eq!(fs::read(&path).expect("readable"), b"deep");
         fs::remove_dir_all(&folder).expect("the test folder is removable");
     }
@@ -535,6 +595,37 @@ mod tests {
             "a partial file remains"
         );
         fs::remove_dir_all(&folder).expect("the test folder is removable");
+    }
+
+    #[test]
+    fn a_save_counts_its_bytes_as_each_piece_is_written() {
+        struct Recording<'a> {
+            written: &'a AtomicU64,
+            seen: Vec<u64>,
+        }
+        impl Write for Recording<'_> {
+            fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
+                self.seen.push(self.written.load(Ordering::Relaxed));
+                Ok(piece.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let written = AtomicU64::new(0);
+        let bytes = vec![0; 2 * WRITE_PIECE + 1];
+        let mut file = Recording {
+            written: &written,
+            seen: Vec::new(),
+        };
+        write_counted(&mut file, &bytes, &written).expect("the recording takes every byte");
+        let piece = WRITE_PIECE as u64;
+        assert_eq!(
+            file.seen,
+            [0, piece, 2 * piece],
+            "the count did not grow per piece"
+        );
+        assert_eq!(written.load(Ordering::Relaxed), bytes.len() as u64);
     }
 
     #[test]
@@ -567,8 +658,26 @@ mod tests {
     fn a_numbered_template_counts_up_instead_of_appending() {
         let folder = empty_folder("numbered");
         let numbered = Template::parse("Shot {n}").expect("a known field");
-        save(&folder, &numbered, STAMP, "png", b"a", &|_, _| {}).expect("first save");
-        let second = save(&folder, &numbered, STAMP, "png", b"b", &|_, _| {}).expect("second save");
+        save(
+            &folder,
+            &numbered,
+            STAMP,
+            "png",
+            b"a",
+            &AtomicU64::new(0),
+            &|_, _| {},
+        )
+        .expect("first save");
+        let second = save(
+            &folder,
+            &numbered,
+            STAMP,
+            "png",
+            b"b",
+            &AtomicU64::new(0),
+            &|_, _| {},
+        )
+        .expect("second save");
         assert_eq!(second.file_name().expect("a file"), "Shot 2.png");
         fs::remove_dir_all(&folder).expect("the test folder is removable");
     }

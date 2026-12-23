@@ -534,7 +534,7 @@ pub(super) fn deliver_on_worker(
     let place = session.delivery_order.ask();
     let ask = match output {
         Output::Copy => Ask::Copy(session.clipboard_turns.ticket()),
-        Output::Save => Ask::Save,
+        Output::Save => Ask::Save(Arc::default()),
     };
     let landing = Rc::clone(session);
     offload(

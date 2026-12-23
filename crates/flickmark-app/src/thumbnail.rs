@@ -111,7 +111,7 @@ pub(super) fn save_last(session: &Rc<Session>) {
         return;
     };
     let saved = deliver(
-        Ask::Save,
+        Ask::Save(Arc::default()),
         &Document::new(image),
         &session.saving_settings(),
         session.policy.saving(),
