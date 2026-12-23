@@ -616,12 +616,7 @@ pub fn overlay_copies_and_saves(
     for _ in 0..times {
         for (key, name) in [(VK_C, "C"), (VK_S, "S")] {
             let (overlays, deliveries) = (shown(), delivered());
-            if press(&FULL_SCREEN) != 6 {
-                return Err(EditorRunError::KeysRefused("Ctrl+Shift+7"));
-            }
-            if !within(timeout, || shown() > overlays) {
-                return Err(EditorRunError::OverlayNotShown);
-            }
+            show_full_screen(timeout, || shown() > overlays)?;
             if press(&[key]) != 2 {
                 return Err(EditorRunError::KeysRefused(name));
             }
@@ -640,17 +635,23 @@ fn edit(
     shown: impl FnMut() -> bool,
     drawn: impl FnMut() -> bool,
 ) -> Result<(), EditorRunError> {
-    if press(&FULL_SCREEN) != 6 {
-        return Err(EditorRunError::KeysRefused("Ctrl+Shift+7"));
-    }
-    if !within(timeout, shown) {
-        return Err(EditorRunError::OverlayNotShown);
-    }
+    show_full_screen(timeout, shown)?;
     if press(&[VK_E]) != 2 {
         return Err(EditorRunError::KeysRefused("E"));
     }
     if !within(timeout, drawn) {
         return Err(EditorRunError::NotDrawn);
+    }
+    Ok(())
+}
+
+/// Presses [`FULL_SCREEN`] and waits until the overlay is `shown`.
+fn show_full_screen(timeout: Duration, shown: impl FnMut() -> bool) -> Result<(), EditorRunError> {
+    if press(&FULL_SCREEN) != 6 {
+        return Err(EditorRunError::KeysRefused("Ctrl+Shift+7"));
+    }
+    if !within(timeout, shown) {
+        return Err(EditorRunError::OverlayNotShown);
     }
     Ok(())
 }
