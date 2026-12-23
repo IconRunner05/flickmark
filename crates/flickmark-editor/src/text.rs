@@ -80,25 +80,33 @@ pub(crate) fn line_width(line: &str, window: &Window) -> f32 {
 }
 
 /// Each of `texts` measured as a committed text block measures it, in ems, for the text drift
-/// test against DirectWrite. The hidden window it measures in is closed before it returns.
+/// test against DirectWrite, given to `measured`. The hidden window it measures in is closed
+/// before `measured` runs.
 ///
 /// # Errors
 ///
-/// [`Error::FontLoad`] if Inter cannot be registered, [`Error::GraphicsStart`] or
+/// `measured` gets [`Error::FontLoad`] if Inter cannot be registered, [`Error::GraphicsStart`] or
 /// [`Error::WindowOpen`] if the window does not open.
 #[cfg(feature = "drift-test")]
-pub fn em_widths(texts: &[&str], cx: &mut App) -> Result<Vec<f32>, Error> {
+pub fn em_widths(
+    texts: &'static [&'static str],
+    cx: &mut App,
+    measured: impl FnOnce(Result<Vec<f32>, Error>, &mut App) + 'static,
+) {
     use gpui::{AppContext as _, EmptyView, WindowOptions};
 
-    register_inter(cx)?;
+    if let Err(error) = register_inter(cx) {
+        return measured(Err(error), cx);
+    }
     let options = WindowOptions {
         show: false,
         focus: false,
         ..WindowOptions::default()
     };
-    let mut widths = Vec::new();
-    let (window, _) = crate::open_window(cx, options, |window, cx| {
-        widths = texts
+    let widths = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let made = std::rc::Rc::clone(&widths);
+    let build = move |window: &mut gpui::Window, cx: &mut App| {
+        *made.borrow_mut() = texts
             .iter()
             .map(|text| {
                 text.split('\n')
@@ -107,10 +115,15 @@ pub fn em_widths(texts: &[&str], cx: &mut App) -> Result<Vec<f32>, Error> {
             })
             .collect();
         cx.new(|_| EmptyView)
-    })?;
-    // Err only means the window is already gone, which is the state this leaves it in.
-    let _ = window.update(cx, |_, window, _| window.remove_window());
-    Ok(widths)
+    };
+    crate::open_window(cx, options, build, move |opened, cx| {
+        let measured_widths = opened.map(|(window, _)| {
+            // Err only means the window is already gone, which is the state this leaves it in.
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+            widths.take()
+        });
+        measured(measured_widths, cx);
+    });
 }
 
 fn shape(line: &str, font_size: Pixels, color: Rgba, window: &Window) -> ShapedLine {

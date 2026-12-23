@@ -53,14 +53,21 @@ fn main() {
         finish(TEST, verdict)
     });
     let ran = flickmark_editor::run(move |cx| {
-        let opened = open_editor_from(cx, capture, opened_on, move |at| {
-            first_frame
-                .send(at)
-                .expect("the check thread waits for the first frame");
-        });
-        if let Err(error) = opened {
-            finish(TEST, Err(format!("the editor did not open: {error}")));
-        }
+        open_editor_from(
+            cx,
+            capture,
+            opened_on,
+            move |at| {
+                first_frame
+                    .send(at)
+                    .expect("the check thread waits for the first frame");
+            },
+            |opened, _| {
+                if let Err(error) = opened {
+                    finish(TEST, Err(format!("the editor did not open: {error}")));
+                }
+            },
+        );
     });
     println!("GPUI stopped before the checks finished: {ran:?}");
     std::process::exit(1);

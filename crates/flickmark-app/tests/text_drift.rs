@@ -19,19 +19,21 @@ const TOLERANCE: f32 = 1.0 / 64.0;
 
 fn main() {
     let ran = flickmark_editor::run(|cx| {
-        let editor = flickmark_editor::em_widths(&TEXTS, cx).map_err(|error| error.to_string());
-        match editor.and_then(|editor| drift(&editor)) {
-            Ok(largest) => {
-                println!("the_editor_and_the_export_measure_text_alike ... ok");
-                println!("largest drift {largest} em");
-                exit(0);
+        flickmark_editor::em_widths(&TEXTS, cx, |editor, _| {
+            let editor = editor.map_err(|error| error.to_string());
+            match editor.and_then(|editor| drift(&editor)) {
+                Ok(largest) => {
+                    println!("the_editor_and_the_export_measure_text_alike ... ok");
+                    println!("largest drift {largest} em");
+                    exit(0);
+                }
+                Err(reason) => {
+                    println!("the_editor_and_the_export_measure_text_alike ... FAILED");
+                    println!("{reason}");
+                    exit(1);
+                }
             }
-            Err(reason) => {
-                println!("the_editor_and_the_export_measure_text_alike ... FAILED");
-                println!("{reason}");
-                exit(1);
-            }
-        }
+        });
     });
     println!("GPUI stopped before the test finished: {ran:?}");
     exit(1);

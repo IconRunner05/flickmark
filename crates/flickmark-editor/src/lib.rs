@@ -23,6 +23,7 @@ mod tools;
 mod tooltip;
 mod zoom_panel;
 
+use std::cell::Cell;
 use std::num::NonZeroIsize;
 use std::rc::Rc;
 
@@ -38,12 +39,12 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[cfg(feature = "field-test")]
 pub use crate::bench::{BenchReport, ShapeDragTiming, bench};
 pub use crate::editor_window::{
-    EditorWindow, Landed, Outputs, ask_save_path, open, remember_looks,
+    Captured, EditorWindow, Landed, Outputs, ask_save_path, open, remember_looks,
 };
 use crate::icons::Icons;
 pub use crate::placement::follow_capture_display_size;
 use crate::restricted_platform::RestrictedPlatform;
-pub use crate::settings_window::{follow_settings_opener, open_settings};
+pub use crate::settings_window::{StartWithWindows, follow_settings_opener, open_settings};
 pub use crate::spelling::{Reply, request, use_spelling};
 #[cfg(feature = "drift-test")]
 pub use crate::text::em_widths;
@@ -146,36 +147,53 @@ fn hold_graphics(cx: &mut App) -> Result<(), Error> {
     switched(cx.request_windowing(windowed)).map_err(|error| Error::GraphicsStart(error.into()))
 }
 
-/// Opens a window with `options` on the view `build` makes, with its Win32 handle for the app to
-/// bring it to the front once shown. GPUI takes a graphics device first if it holds none. A close
-/// from Windows (the caption's button, Alt+F4, `WM_CLOSE`) closes the window as the app does.
+/// Opens a window with `options` on the view `build` makes and, on a later turn of the UI
+/// thread once GPUI has drawn it, gives `opened` the window and its Win32 handle for the app to
+/// bring it to the front. GPUI takes a graphics device first if it holds none. A close from
+/// Windows (the caption's button, Alt+F4, `WM_CLOSE`) closes the window as the app does.
 ///
 /// # Errors
 ///
-/// [`Error::GraphicsStart`] if no graphics device can be made; [`Error::WindowOpen`] if the
-/// platform cannot create the window.
+/// `opened` gets [`Error::GraphicsStart`] if no graphics device can be made;
+/// [`Error::WindowOpen`] if the platform cannot create the window.
 fn open_window<V: Render>(
     cx: &mut App,
     options: WindowOptions,
-    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
-) -> Result<(WindowHandle<V>, NonZeroIsize), Error> {
-    hold_graphics(cx)?;
-    let mut win32 = None;
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+    opened: impl FnOnce(Result<(WindowHandle<V>, NonZeroIsize), Error>, &mut App) + 'static,
+) {
+    if let Err(error) = hold_graphics(cx) {
+        opened(Err(error), cx);
+        return;
+    }
+    let made_handle = Rc::new(Cell::new(None));
+    let set_handle = Rc::clone(&made_handle);
     #[expect(
         clippy::disallowed_methods,
         reason = "the one door: the device is held above"
     )]
-    let window = cx
-        .open_window(options, |window, cx| {
-            win32 = Some(win32_handle(window));
-            window.on_window_should_close(cx, close_as_the_app_does);
-            build(window, cx)
-        })
-        .map_err(|error| Error::WindowOpen(error.into()))?;
-    Ok((
-        window,
-        win32.expect("open_window builds the view before it returns"),
-    ))
+    let opening = cx.open_window(options, move |window, cx| {
+        set_handle.set(Some(win32_handle(window)));
+        window.on_window_should_close(cx, close_as_the_app_does);
+        build(window, cx)
+    });
+    cx.spawn(async move |cx| {
+        let window = opening
+            .await
+            .map_err(|error| Error::WindowOpen(error.into()));
+        cx.update(|cx| {
+            opened(
+                window.map(|window| {
+                    let win32 = made_handle
+                        .get()
+                        .expect("GPUI builds the view before the window opens");
+                    (window, win32)
+                }),
+                cx,
+            );
+        });
+    })
+    .detach();
 }
 
 /// GPUI lets go of a window's renderer, and with it the graphics device, only when it

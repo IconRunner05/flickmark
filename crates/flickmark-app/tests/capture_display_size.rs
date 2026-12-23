@@ -53,16 +53,23 @@ fn main() {
             display: primary.display,
         };
         let capture = grey_at_primary_scale(1000, 700);
-        let opened = open_editor_from(cx, capture, Some(monitor), move |at| {
-            first_frame
-                .send(at)
-                .expect("the check thread waits for the first frame");
-        });
-        if let Err(error) = opened {
-            finish(TEST, Err(format!("the editor did not open: {error}")));
-        }
+        open_editor_from(
+            cx,
+            capture,
+            Some(monitor),
+            move |at| {
+                first_frame
+                    .send(at)
+                    .expect("the check thread waits for the first frame");
+            },
+            |opened, _| {
+                if let Err(error) = opened {
+                    finish(TEST, Err(format!("the editor did not open: {error}")));
+                }
+            },
+        );
         let (reading, applying) = (Rc::clone(&settings), settings);
-        let shown = flickmark_editor::open_settings(
+        flickmark_editor::open_settings(
             cx,
             move || reading.borrow().clone(),
             Policy::default(),
@@ -73,16 +80,17 @@ fn main() {
                     taken: Vec::new(),
                 }
             },
-            false,
-            |_| Ok(()),
+            flickmark_editor::StartWithWindows::new(false, |_| Ok(())),
             |_| {},
+            |shown, _| {
+                if let Err(error) = shown {
+                    finish(
+                        TEST,
+                        Err(format!("the settings window did not open: {error}")),
+                    );
+                }
+            },
         );
-        if let Err(error) = shown {
-            finish(
-                TEST,
-                Err(format!("the settings window did not open: {error}")),
-            );
-        }
     });
     println!("GPUI stopped before the checks finished: {ran:?}");
     std::process::exit(1);

@@ -23,79 +23,104 @@ pub struct EditorWindow {
     win32: NonZeroIsize,
 }
 
-/// Opens an editor window on `capture`, with no shapes yet, sized round it and centred
-/// on `monitor`, the one it came from, or on the primary display for `None`. Copy, Save
-/// and Save As go to `outputs`. `on_first_frame` gets the moment the frame after the window's
-/// first draw begins, as the bench times it.
-/// What fails out of sight, such as a redaction preview, goes to `log`.
+/// A capture and the monitor it came from, `None` for one the editor centres on the primary
+/// display.
+pub struct Captured {
+    pub image: RgbaImage,
+    pub monitor: Option<Monitor>,
+}
+
+/// Opens an editor window on `captured`, with no shapes yet, sized round it and centred on
+/// its monitor. Copy, Save and Save As go to `outputs`. `on_first_frame` gets the moment the
+/// frame after the window's first draw begins, as the bench times it. What fails out of
+/// sight, such as a redaction preview, goes to `log`. `opened` gets the window once GPUI has
+/// opened it.
 ///
 /// # Errors
 ///
-/// [`Error::WindowOpen`] if the platform cannot create the window.
+/// `opened` gets [`Error::WindowOpen`] if the platform cannot create the window.
 pub fn open(
     cx: &mut App,
-    capture: RgbaImage,
-    monitor: Option<Monitor>,
+    Captured { image, monitor }: Captured,
     outputs: Outputs,
     masks: impl Fn(&Document) -> Option<TextMasks> + 'static,
     on_first_frame: impl FnOnce(Instant) + 'static,
     log: impl Fn(&'static str) + 'static,
-) -> Result<EditorWindow, Error> {
-    let (base, image) = shown_capture(capture);
+    opened: impl FnOnce(Result<EditorWindow, Error>, &mut App) + 'static,
+) {
+    let (base, image) = shown_capture(image);
     open_with(
         cx,
         Shown {
             document: Document::new(base),
             image,
+            monitor,
         },
-        monitor,
         Some(outputs),
         Rc::new(masks),
         Rc::new(log),
         move |window, _| {
             window.on_next_frame(move |_, _| on_first_frame(Instant::now()));
         },
-    )
+        opened,
+    );
 }
 
 /// A document to open and the image GPUI draws of its base, made together by
-/// [`shown_capture`].
+/// [`shown_capture`], and the monitor the capture came from.
 pub(crate) struct Shown {
     pub(crate) document: Document,
     pub(crate) image: Arc<RenderImage>,
+    pub(crate) monitor: Option<Monitor>,
 }
 
 /// [`open`], running `on_open` on the new window before its first frame. `on_open` runs only
 /// when the window opens, and then exactly once.
 pub(crate) fn open_with(
     cx: &mut App,
-    Shown { document, image }: Shown,
-    monitor: Option<Monitor>,
+    Shown {
+        document,
+        image,
+        monitor,
+    }: Shown,
     outputs: Option<Outputs>,
     masks: MasksFor,
     log: Log,
-    on_open: impl FnOnce(&mut Window, &mut App),
-) -> Result<EditorWindow, Error> {
-    register_inter(cx)?;
+    on_open: impl FnOnce(&mut Window, &mut App) + 'static,
+    opened: impl FnOnce(Result<EditorWindow, Error>, &mut App) + 'static,
+) {
+    if let Err(error) = register_inter(cx) {
+        opened(Err(error), cx);
+        return;
+    }
     let surface = window_surface(cx);
     let options = window_options(cx, document.kept_area(), monitor, surface);
-    let (window, win32) = open_window(cx, options, |window, cx| {
-        on_open(window, cx);
-        cx.new(|cx| {
-            EditorView::new(
-                document,
-                image,
-                monitor.map(|monitor| monitor.scale),
-                outputs,
-                masks,
-                log,
-                surface,
-                window,
+    open_window(
+        cx,
+        options,
+        move |window, cx| {
+            on_open(window, cx);
+            cx.new(|cx| {
+                EditorView::new(
+                    document,
+                    image,
+                    monitor.map(|monitor| monitor.scale),
+                    outputs,
+                    masks,
+                    log,
+                    surface,
+                    window,
+                    cx,
+                )
+            })
+        },
+        |window, cx| {
+            opened(
+                window.map(|(window, win32)| EditorWindow { window, win32 }),
                 cx,
-            )
-        })
-    })?;
-    Ok(EditorWindow { window, win32 })
+            );
+        },
+    );
 }
 
 impl EditorWindow {

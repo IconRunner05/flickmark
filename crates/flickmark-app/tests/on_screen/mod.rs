@@ -89,8 +89,9 @@ pub fn open_editor(
     cx: &mut App,
     capture: RgbaImage,
     on_first_frame: impl FnOnce(Instant) + 'static,
-) -> Result<EditorWindow, flickmark_editor::Error> {
-    open_editor_from(cx, capture, None, on_first_frame)
+    opened: impl FnOnce(Result<EditorWindow, flickmark_editor::Error>, &mut App) + 'static,
+) {
+    open_editor_from(cx, capture, None, on_first_frame, opened);
 }
 
 /// Opens an editor on `capture`, taken on `monitor`, whose Copy and Save always fail.
@@ -99,11 +100,14 @@ pub fn open_editor_from(
     capture: RgbaImage,
     monitor: Option<Monitor>,
     on_first_frame: impl FnOnce(Instant) + 'static,
-) -> Result<EditorWindow, flickmark_editor::Error> {
+    opened: impl FnOnce(Result<EditorWindow, flickmark_editor::Error>, &mut App) + 'static,
+) {
     flickmark_editor::open(
         cx,
-        capture,
-        monitor,
+        flickmark_editor::Captured {
+            image: capture,
+            monitor,
+        },
         Outputs::new(
             |_, _, landed| landed(Err(DeliveryError::ClipboardBusy)),
             |_| {},
@@ -113,7 +117,8 @@ pub fn open_editor_from(
         |_| None,
         on_first_frame,
         |_| {},
-    )
+        opened,
+    );
 }
 
 /// Runs GPUI on this thread with an editor open on `capture`, once `setup` has run. Something
@@ -125,10 +130,12 @@ pub fn run_editor(
 ) -> ! {
     let ran = flickmark_editor::run(move |cx| {
         setup(cx);
-        if let Err(error) = open_editor(cx, capture, on_first_frame) {
-            println!("the editor did not open: {error}");
-            exit(1);
-        }
+        open_editor(cx, capture, on_first_frame, |opened, _| {
+            if let Err(error) = opened {
+                println!("the editor did not open: {error}");
+                exit(1);
+            }
+        });
     });
     println!("GPUI stopped before the checks finished: {ran:?}");
     exit(1);

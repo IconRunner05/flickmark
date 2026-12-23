@@ -18,25 +18,25 @@ pub(super) fn open_settings(cx: &mut flickmark_editor::App, session: &Rc<Session
     let current = move || reading.settings.borrow().clone();
     let applying = Rc::clone(session);
     let apply = move |changed| apply_settings(&applying, changed);
-    let opened = flickmark_editor::open_settings(
+    let opening = Rc::clone(session);
+    flickmark_editor::open_settings(
         cx,
         current,
         session.policy.clone(),
         apply,
-        starts_with_windows(session),
-        {
+        flickmark_editor::StartWithWindows::new(starts_with_windows(session), {
             let logging = Rc::clone(session);
             move |on| set_start_with_windows(&logging, on)
-        },
+        }),
         {
             let logging = Rc::clone(session);
             move |event| logging.log_line("settings", |_| event.to_owned())
         },
+        move |opened, _| match opened {
+            Ok(window) => to_front(&opening, "settings", window),
+            Err(error) => opening.warn(Warning::Failed("The settings window did not open", &error)),
+        },
     );
-    match opened {
-        Ok(window) => to_front(session, "settings", window),
-        Err(error) => session.warn(Warning::Failed("The settings window did not open", &error)),
-    }
 }
 
 /// Whether the Run value starts this exe. One Windows cannot read counts as off,

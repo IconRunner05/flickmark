@@ -121,10 +121,10 @@ changes in the commit that closes it. None today.
 
 ## Supply chain and evidence
 
-- Dependencies come only from crates.io and the GPUI repository and must pass licence, ban,
-  source and advisory checks (`cargo deny`, `cargo audit`; gate). Three advisories are ignored
-  in `deny.toml`, each for a crate that is unmaintained but not vulnerable (`paste`,
-  `ttf-parser`, `rustybuzz`, pulled in by GPUI). A new dependency is added only by
+- Dependencies come only from crates.io and must pass licence, ban, source and advisory
+  checks (`cargo deny`, `cargo audit`; gate). Two advisories are ignored in `deny.toml`, each
+  for a crate that is unmaintained but not vulnerable (`paste` and `ttf-parser`, pulled in by
+  GPUI). A new dependency is added only by
   review.
 - The release build replaces the runner's checkout, home and Cargo folders in the paths it
   embeds, and the gate fails if the exe's ASCII or UTF-16 strings hold `/Users/`, `/home/`,

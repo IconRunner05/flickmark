@@ -226,8 +226,8 @@ impl Platform for RestrictedPlatform {
     // Showing a toast registers the app under HKCU.
     fn show_system_notification(&self, _notification: SystemNotification) {}
 
-    fn dismiss_system_notification(&self, tag: &str) {
-        self.0.dismiss_system_notification(tag);
+    fn dismiss_system_notification(&self, tag: &str) -> Task<()> {
+        self.0.dismiss_system_notification(tag)
     }
 
     fn on_system_notification_response(

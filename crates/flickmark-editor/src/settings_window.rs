@@ -43,9 +43,19 @@ type Current = Rc<dyn Fn() -> Settings>;
 
 /// Whether Windows starts this exe at sign-in, read when the window opens, and how
 /// to change it.
-struct StartWithWindows {
+pub struct StartWithWindows {
     on: bool,
     set: Box<dyn Fn(bool) -> Result<(), StartupEntryError>>,
+}
+
+impl StartWithWindows {
+    /// `on` as Windows reads it now; `set` changes it to the state the user picked.
+    pub fn new(on: bool, set: impl Fn(bool) -> Result<(), StartupEntryError> + 'static) -> Self {
+        Self {
+            on,
+            set: Box::new(set),
+        }
+    }
 }
 
 /// The settings window while it is open, so a second Settings click brings it forward.
@@ -54,41 +64,38 @@ struct OpenSettings(WindowHandle<SettingsView>);
 impl Global for OpenSettings {}
 
 /// Shows the settings window for the settings `current` reads, or finds the one already
-/// open, and returns its Win32 handle for the app to bring it to the front.
+/// open, and gives `opened` its Win32 handle for the app to bring it to the front.
 /// Each change is first checked as the settings file would read it, then handed to `apply`,
 /// whose outcome the window shows. What `policy` sets is shown, not offered. The
-/// start-with-Windows switch shows `starts_with_windows` and calls `set_start_with_windows` with
-/// the state the user picked; its error is shown and the switch keeps its state. A
-/// dialog that fails goes to `log`.
+/// start-with-Windows switch shows `startup` and sets the state the user picked; its error is
+/// shown and the switch keeps its state. A dialog that fails goes to `log`.
 ///
 /// # Errors
 ///
-/// [`Error::SettingsHidden`] if `policy` keeps the window closed; [`Error::FontLoad`] or
-/// [`Error::WindowOpen`] if the window could not open.
+/// `opened` gets [`Error::SettingsHidden`] if `policy` keeps the window closed;
+/// [`Error::FontLoad`] or [`Error::WindowOpen`] if the window could not open.
 pub fn open_settings(
     cx: &mut App,
     current: impl Fn() -> Settings + 'static,
     policy: Policy,
     apply: impl Fn(Settings) -> Applied + 'static,
-    starts_with_windows: bool,
-    set_start_with_windows: impl Fn(bool) -> Result<(), StartupEntryError> + 'static,
+    startup: StartWithWindows,
     log: impl Fn(&'static str) + 'static,
-) -> Result<NonZeroIsize, Error> {
+    opened: impl FnOnce(Result<NonZeroIsize, Error>, &mut App) + 'static,
+) {
     if policy.settings_hidden() {
-        return Err(Error::SettingsHidden);
+        return opened(Err(Error::SettingsHidden), cx);
     }
     let open = cx.try_global::<OpenSettings>().map(|open| open.0);
     // Err only means the user closed it, and a new one opens.
     if let Some(Ok(win32)) = open.map(|open| open.update(cx, |_, window, _| win32_handle(window))) {
-        return Ok(win32);
+        return opened(Ok(win32), cx);
     }
-    register_inter(cx)?;
+    if let Err(error) = register_inter(cx) {
+        return opened(Err(error), cx);
+    }
     let apply: Apply = Rc::new(apply);
     let current: Current = Rc::new(current);
-    let startup = StartWithWindows {
-        on: starts_with_windows,
-        set: Box::new(set_start_with_windows),
-    };
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -104,11 +111,24 @@ pub fn open_settings(
         window_min_size: Some(SMALLEST),
         ..WindowOptions::default()
     };
-    let (handle, win32) = open_window(cx, options, |window, cx| {
-        cx.new(|cx| SettingsView::new(current, policy, apply, startup, Rc::new(log), window, cx))
-    })?;
-    cx.set_global(OpenSettings(handle));
-    Ok(win32)
+    open_window(
+        cx,
+        options,
+        |window, cx| {
+            cx.new(|cx| {
+                SettingsView::new(current, policy, apply, startup, Rc::new(log), window, cx)
+            })
+        },
+        |window, cx| {
+            opened(
+                window.map(|(handle, win32)| {
+                    cx.set_global(OpenSettings(handle));
+                    win32
+                }),
+                cx,
+            );
+        },
+    );
 }
 
 type Opener = Rc<dyn Fn(&mut App)>;

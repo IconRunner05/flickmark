@@ -34,7 +34,6 @@ case ${1:-} in
     "")
         exe=target/x86_64-pc-windows-msvc/scan-only/flickmark.exe
         kind="scan-only exe"
-        known_dlls+=(d3dcompiler_47.dll)
         ;;
     *)
         echo "usage: $0 [--release-exe PATH]" >&2

@@ -9,9 +9,11 @@
 //! Run as for `toolbar_automation`: GPUI owns the window's thread and the walk ends the
 //! process.
 
+use std::cell::Cell;
 use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
 use std::process::exit;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -69,29 +71,8 @@ fn main() {
     });
     let stopped = left_as_found.clone();
     let ran = flickmark_editor::run(move |cx| {
-        let (hidden, _) = Policy::from_values(
-            PolicyValue::Missing,
-            PolicyValue::Missing,
-            PolicyValue::Missing,
-            PolicyValue::Number(1),
-        );
-        let applied_while_hidden = left_as_found.clone();
-        // Under HideSettings the window does not open; the tray's half is tested in win's tray module.
-        let refused = flickmark_editor::open_settings(
-            cx,
-            Settings::default,
-            hidden,
-            move |_| -> Applied {
-                applied_while_hidden.finish(Err("a hidden settings window applied a change".into()))
-            },
-            false,
-            |_| Ok(()),
-            |_| {},
-        );
-        if !matches!(refused, Err(flickmark_editor::Error::SettingsHidden)) {
-            left_as_found.finish(Err(format!("HideSettings opened the window: {refused:?}")));
-        }
-        let opened_now = flickmark_editor::open_settings(
+        hidden_settings_stay_closed(cx, &left_as_found);
+        flickmark_editor::open_settings(
             cx,
             {
                 let reading = Arc::clone(&in_force);
@@ -113,49 +94,82 @@ fn main() {
                     taken: Vec::new(),
                 }
             },
-            false,
-            move |on| {
+            flickmark_editor::StartWithWindows::new(false, move |on| {
                 if on {
                     set_run_value(&run_command(&exe))
                 } else {
                     remove_run_value()
                 }
-            },
+            }),
             |_| {},
+            move |opened_now, cx| {
+                let window = match opened_now {
+                    Ok(window) => window,
+                    Err(error) => left_as_found
+                        .finish(Err(format!("the settings window did not open: {error}"))),
+                };
+                second_open_finds(cx, window, &left_as_found);
+                handed
+                    .send(window)
+                    .expect("the walk thread waits for the window");
+                opened
+                    .send(Instant::now())
+                    .expect("the walk thread waits for the window");
+                cx.spawn(async move |cx| close_after_walk(cx, &walk_verdict, &left_as_found).await)
+                    .detach();
+            },
         );
-        let window = match opened_now {
-            Ok(window) => window,
-            Err(error) => {
-                left_as_found.finish(Err(format!("the settings window did not open: {error}")))
-            }
-        };
-        second_open_finds(cx, window, &left_as_found);
-        handed
-            .send(window)
-            .expect("the walk thread waits for the window");
-        opened
-            .send(Instant::now())
-            .expect("the walk thread waits for the window");
-        cx.spawn(async move |cx| close_after_walk(cx, &walk_verdict, &left_as_found).await)
-            .detach();
     });
     stopped.finish(Err(format!(
         "GPUI stopped before the walk finished: {ran:?}"
     )));
 }
 
+/// Under `HideSettings` the window does not open; the tray's half is tested in win's tray
+/// module.
+fn hidden_settings_stay_closed(cx: &mut App, left_as_found: &LeftAsFound) {
+    let (hidden, _) = Policy::from_values(
+        PolicyValue::Missing,
+        PolicyValue::Missing,
+        PolicyValue::Missing,
+        PolicyValue::Number(1),
+    );
+    let applied_while_hidden = left_as_found.clone();
+    let refusing = left_as_found.clone();
+    flickmark_editor::open_settings(
+        cx,
+        Settings::default,
+        hidden,
+        move |_| -> Applied {
+            applied_while_hidden.finish(Err("a hidden settings window applied a change".into()))
+        },
+        flickmark_editor::StartWithWindows::new(false, |_| Ok(())),
+        |_| {},
+        move |refused, _| {
+            if !matches!(refused, Err(flickmark_editor::Error::SettingsHidden)) {
+                refusing.finish(Err(format!("HideSettings opened the window: {refused:?}")));
+            }
+        },
+    );
+}
+
 /// A second Settings finds the open `window`, whose handle Windows brings to the front.
 fn second_open_finds(cx: &mut App, window: NonZeroIsize, left_as_found: &LeftAsFound) {
     let stopped = left_as_found.clone();
-    let second = flickmark_editor::open_settings(
+    let second_open = Rc::new(Cell::new(None));
+    let found = Rc::clone(&second_open);
+    flickmark_editor::open_settings(
         cx,
         Settings::default,
         Policy::default(),
         move |_| -> Applied { stopped.finish(Err("the second open applied a change".into())) },
-        false,
-        |_| Ok(()),
+        flickmark_editor::StartWithWindows::new(false, |_| Ok(())),
         |_| {},
+        move |second, _| found.set(Some(second)),
     );
+    let second = second_open
+        .take()
+        .expect("an open settings window is found at once");
     if second.as_ref().ok() != Some(&window) {
         left_as_found.finish(Err(format!(
             "a second open gave {second:?}, not the open window {window}"

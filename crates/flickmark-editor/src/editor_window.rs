@@ -48,7 +48,7 @@ use crate::{Log, MasksFor};
 use text_input::{paint_text_box, take_text_input};
 
 pub use delivery::{Landed, Outputs, ask_save_path};
-pub use opening::{EditorWindow, open};
+pub use opening::{Captured, EditorWindow, open};
 #[cfg(feature = "field-test")]
 pub(crate) use opening::{Shown, open_with};
 

@@ -21,10 +21,10 @@ pub(super) fn open_editor(
     let monitor = monitor_of(from)
         .inspect_err(|error| session.log_failure("editor", "monitor_unread", error))
         .ok();
-    let opened = flickmark_editor::open(
+    let opening = Rc::clone(session);
+    flickmark_editor::open(
         cx,
-        image,
-        monitor,
+        flickmark_editor::Captured { image, monitor },
         flickmark_editor::Outputs::new(
             editor_deliver(session, Rc::new(offloader(cx.to_async()))),
             {
@@ -47,17 +47,20 @@ pub(super) fn open_editor(
             let logging = Rc::clone(session);
             move |event| logging.log_line("editor", |_| event.to_owned())
         },
-    );
-    match opened {
-        Ok(editor) => {
-            if session.log.borrow().is_some() {
-                let sampling = Rc::clone(session);
-                editor.on_closed(cx, move |cx| sampling.sample_after_editor(cx));
+        move |opened, cx| {
+            let session = opening;
+            match opened {
+                Ok(editor) => {
+                    if session.log.borrow().is_some() {
+                        let sampling = Rc::clone(&session);
+                        editor.on_closed(cx, move |cx| sampling.sample_after_editor(cx));
+                    }
+                    to_front(&session, "editor", editor.win32_handle());
+                }
+                Err(error) => session.warn(Warning::Failed("The editor could not open", &error)),
             }
-            to_front(session, "editor", editor.win32_handle());
-        }
-        Err(error) => session.warn(Warning::Failed("The editor could not open", &error)),
-    }
+        },
+    );
 }
 
 /// The editor's Copy and Save deliver as the overlay does: made ready on a worker, landed on

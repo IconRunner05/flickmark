@@ -33,5 +33,5 @@ inherits = "release"
 # CI scans the fat release exe itself.
 lto = "thin"
 
-[profile.scan-only.package.gpui_windows]
+[profile.scan-only.package.gpui_renderer_d3d11]
 debug-assertions = true

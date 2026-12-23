@@ -8,7 +8,7 @@ use flickmark_core::{
     dimmed_areas, handles, line_points, step_numbers, text_on,
 };
 use gpui::{
-    App, BorderStyle, Bounds, Canvas, ContentMask, DispatchPhase, FillOptions, Hitbox,
+    App, BorderStyle, Bounds, Canvas, ContentMask, DispatchPhase, FillOptions, FillRule, Hitbox,
     HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
     PathStyle, Pixels, Point, RenderImage, Rgba, ScrollDelta, ScrollEvent, Window, canvas, fill,
     point, px, quad, size, transparent_black,
@@ -525,7 +525,9 @@ fn paint_bubble(
     let (left, top) = (outline.x, outline.y);
     let (right, bottom) = (left + outline.width, top + outline.height);
     let at = |x: f32, y: f32| fit.point(PointF { x, y });
-    let mut shape = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions::non_zero()));
+    let mut shape = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
+        fill_rule: FillRule::NonZero,
+    }));
     shape.move_to(at(left + radius, top));
     shape.line_to(at(right - radius, top));
     shape.cubic_bezier_to(
@@ -595,7 +597,7 @@ fn paint_dim(
 /// export still has it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Unpainted {
-    /// lyon rejected the path: it has no length or too many vertices.
+    /// GPUI could not outline the path.
     Path,
     /// A line of text could not be rasterised.
     Glyphs,

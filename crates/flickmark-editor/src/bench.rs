@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -95,7 +95,8 @@ pub fn bench(
         Err(error) => return on_done(cx, Err(error)),
     };
     let kept = document.kept_area();
-    let mut on_done: Option<OnDone> = Some(Box::new(on_done));
+    let on_done: Rc<RefCell<Option<OnDone>>> = Rc::new(RefCell::new(Some(Box::new(on_done))));
+    let on_failed = Rc::clone(&on_done);
     let replayed = document.clone();
     let maker = Rc::new(masks);
     let replay_maker = Rc::clone(&maker);
@@ -123,8 +124,9 @@ pub fn bench(
     let shown = Shown {
         document,
         image: shown,
+        monitor: None,
     };
-    let opened = open_with(cx, shown, None, None, timed, log, |window, cx| {
+    let opening = move |window: &mut Window, cx: &mut App| {
         let Some(on_done) = on_done.take() else {
             return;
         };
@@ -169,12 +171,14 @@ pub fn bench(
             }
             .continue_after(window, cx);
         });
+    };
+    open_with(cx, shown, None, timed, log, opening, move |opened, cx| {
+        if let Err(error) = opened
+            && let Some(on_done) = on_failed.take()
+        {
+            on_done(cx, Err(error));
+        }
     });
-    if let Err(error) = opened
-        && let Some(on_done) = on_done.take()
-    {
-        on_done(cx, Err(error));
-    }
 }
 
 struct Run {

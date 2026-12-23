@@ -71,15 +71,11 @@ async fn close_two_editors_and_settings(cx: &mut AsyncApp, closings: &Rc<Cell<u3
             open_editor(cx, closings, grey(320, 240), |_| {}),
             open_editor(cx, closings, grey(320, 240), |_| {}),
         );
-        if let Err(error) = open_settings(cx) {
-            finish(
-                CTRL_W,
-                Err(format!("the settings window did not open: {error}")),
-            );
-        }
+        open_settings(cx);
         editors
     });
     cx.background_executor().timer(SETTLE).await;
+    let (by_the_app, by_ctrl_w) = (opened(&by_the_app), opened(&by_ctrl_w));
     if closings.get() != 0 {
         let told = closings.get();
         finish(
@@ -157,7 +153,7 @@ async fn reopen_and_close(cx: &mut AsyncApp, closings: &Rc<Cell<u32>>) {
             Err("the reopened editor drew no first frame".into()),
         );
     }
-    cx.update(|cx| reopened.close(cx));
+    cx.update(|cx| opened(&reopened).close(cx));
     cx.background_executor().timer(SETTLE).await;
 }
 
@@ -168,6 +164,7 @@ async fn close_as_a_user_does(cx: &mut AsyncApp, closings: &Rc<Cell<u32>>) {
     let before = private_bytes();
     let editor = cx.update(|cx| open_editor(cx, closings, grey(3440, 1440), |_| {}));
     cx.background_executor().timer(SETTLE).await;
+    let editor = opened(&editor);
     if let Err(error) = flickmark_win::accessibility::ask_to_close(editor.win32_handle()) {
         finish(USER_CLOSE, Err(format!("WM_CLOSE was not posted: {error}")));
     }
@@ -205,16 +202,30 @@ fn open_editor(
     closings: &Rc<Cell<u32>>,
     image: RgbaImage,
     on_first_frame: impl FnOnce(Instant) + 'static,
-) -> EditorWindow {
+) -> Opening {
     let closings = Rc::clone(closings);
-    let editor = on_screen::open_editor(cx, image, on_first_frame).unwrap_or_else(|error| {
-        finish(ON_CLOSED, Err(format!("the editor did not open: {error}")))
+    let opening: Opening = Rc::default();
+    let slot = Rc::clone(&opening);
+    on_screen::open_editor(cx, image, on_first_frame, move |opened, cx| match opened {
+        Ok(editor) => {
+            editor.on_closed(cx, move |_| closings.set(closings.get() + 1));
+            slot.set(Some(editor));
+        }
+        Err(error) => finish(ON_CLOSED, Err(format!("the editor did not open: {error}"))),
     });
-    editor.on_closed(cx, move |_| closings.set(closings.get() + 1));
-    editor
+    opening
 }
 
-fn open_settings(cx: &mut App) -> Result<(), flickmark_editor::Error> {
+/// An editor that GPUI opens on its next turn, there once the test has waited for it.
+type Opening = Rc<Cell<Option<EditorWindow>>>;
+
+fn opened(opening: &Opening) -> EditorWindow {
+    opening
+        .take()
+        .unwrap_or_else(|| finish(ON_CLOSED, Err("the editor had not opened".into())))
+}
+
+fn open_settings(cx: &mut App) {
     flickmark_editor::open_settings(
         cx,
         Settings::default,
@@ -223,9 +234,15 @@ fn open_settings(cx: &mut App) -> Result<(), flickmark_editor::Error> {
             saved: Ok(()),
             taken: Vec::new(),
         },
-        false,
-        |_| Ok(()),
+        flickmark_editor::StartWithWindows::new(false, |_| Ok(())),
         |_| {},
-    )
-    .map(|_| ())
+        |opened, _| {
+            if let Err(error) = opened {
+                finish(
+                    CTRL_W,
+                    Err(format!("the settings window did not open: {error}")),
+                );
+            }
+        },
+    );
 }
