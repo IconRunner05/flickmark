@@ -13,7 +13,7 @@ box around what you want, draw an arrow or blur out a password, and it's on your
 It's one small exe with no installer. No admin rights needed, no network code at all.
 
 I built it for myself to see how far I could take Rust and GPUI and it turned out to be 
-something I use almost every day. Figured I'd share this with others it in case it's useful 
+something I use almost every day. Figured I'd share this with others in case it's useful 
 to anyone else who could be looking for the same thing.
 
 ## Why I built it
@@ -36,7 +36,7 @@ to something else). Blur and pixelate aren't overlays; they replace the pixels f
 A saved image doesn't have the original sitting underneath.
 
 Another key requirement I had when building this was for it to "stay out of the way". 
-Far too many apps fail to respect my system, and I tried to stay quite agressive with size here.
+Far too many apps fail to respect my system, and I tried to stay quite aggressive with size here.
 It sits in the tray using almost no CPU and under 25 MB of memory, and the capture overlay has a 
 strict budget of <100 ms from when I press the hotkey.
 
