@@ -17,11 +17,11 @@ the problem. A screenshot or a proof-of-concept file helps.
 
 ## What happens next
 
-- We reply within 7 days to say whether we can reproduce it.
-- We fix it and publish an advisory within 90 days of your report. If a fix needs longer, we
-  agree a new date with you before the 90 days are up.
+- I'll reply within 7 days to say whether I can reproduce it.
+- I'll fix it and publish an advisory within 90 days of your report. If a fix needs longer,
+  I'll agree a new date with you before the 90 days are up.
 - After 90 days, or once the fix is released if that is sooner, you are free to publish your
-  findings. We credit you in the advisory unless you ask us not to.
+  findings. I'll credit you in the advisory unless you'd rather I didn't.
 
 ## What Flickmark does and never does
 

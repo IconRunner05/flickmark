@@ -44,18 +44,18 @@ There's no async runtime. Concurrency is GPUI's executor and plain threads with 
 - Redaction is destructive: the covered pixels are replaced in every copy and save, and the
   originals aren't kept underneath.
 - No temp files and no capture history. Pixels stay in memory until you copy or save them.
-- The only file we parse is our own `flickmark.toml`, read into fixed fields with a size limit. No
-  window message carries a payload.
+- The only file Flickmark parses is its own `flickmark.toml`, read into fixed fields with a size
+  limit. No window message carries a payload.
 
 ## Threat model
 
-We defend against a file planted next to the exe, a DLL planted to be loaded by name, and a saved
+I defend against a file planted next to the exe, a DLL planted to be loaded by name, and a saved
 image being un-redacted. A settings file can't send saves to another computer, and DLLs loaded by
 name come from System32 only.
 
-We don't defend against another program already running as the same user. It can post window
-messages that start a capture and read our windows through UI Automation, as it can with any
-Windows program.
+I don't defend against another program already running as the same user. It can post window
+messages that start a capture and read Flickmark's windows through UI Automation, as it can with
+any Windows program.
 
 [docs/security.md](docs/security.md) lists what the exe reads, writes and accepts, and what proves
 each claim.
@@ -81,7 +81,7 @@ cargo test --target host-tuple -p flickmark-core -p flickmark-render
 
 Everything that needs Windows, including the editor's and the app's tests and the scan of the
 release exe, runs in GitHub Actions on `windows-latest`. The README's
-[What it is held to](README.md#what-it-is-held-to) lists those checks.
+[How I keep it honest](README.md#how-i-keep-it-honest) lists those checks.
 
 Golden images live in `tests/golden/`. After a change to the output that's meant to happen, update
 them with:

@@ -8,36 +8,36 @@
   <img src="https://img.shields.io/badge/Windows%2011-22H2%2B%20x64-0A84FF" alt="Windows 11 22H2 or later, x64">
 </p>
 
-Flickmark takes a screenshot, lets you mark it up, and puts it on the clipboard or in a file.
-That is the whole program. Press a key, drag a box, and a few seconds later the picture is
-where you need it, with arrows, notes and blurred-out passwords on it.
+Flickmark is the screenshot tool I wanted on Windows and couldn't find. You press a key, drag a
+box around what you want, draw an arrow or blur out a password, and it's on your clipboard.
+It's one small exe with no installer. It doesn't need admin rights, and it has no network
+code at all.
 
-It is one portable `flickmark.exe`. There is no installer, it needs no admin rights, and it
-has no network code at all.
+I built it for myself and I use it every day. I'm sharing it in case it's useful to anyone
+with the same itch.
 
-## Why it exists
+## Why I built it
 
-A screenshot often holds things that matter: a customer's details, an internal dashboard, a
-password that was on screen a moment too long. The tool that takes it should be the least
-interesting program on your PC.
+Screenshots end up holding a lot: customer details, internal dashboards, a token that was on
+screen a second too long. I wanted the program that takes them to be boring.
 
-Many screenshot tools have grown upload services, plugins, external commands and ways for
-other programs to talk to them, and those extras are where their security problems tend to
-live. They are also why some IT teams won't approve them. Flickmark leaves all of that out.
-It does capture, markup and delivery, and every change has to make one of those faster or
-clearer without giving an attacker anything new to work with.
+Most screenshot tools have picked up upload services, plugins, scripting and ways for other
+programs to drive them. Those are handy, but extras like that are where security bugs in
+screenshot tools tend to turn up, and they're why some IT departments won't approve them. So
+Flickmark captures, lets you mark up, and copies or saves. I've kept everything else out on
+purpose.
 
-## What it believes
+There's no account, no telemetry, no update check and no history of what you've captured. The
+pixels stay in memory until you copy or save them, and Flickmark zeroes that memory before it
+gives it back to Windows. Blur and pixelate replace the pixels for real, so a saved image
+doesn't have the original sitting underneath.
 
-- **Your screenshots are yours.** Nothing leaves the PC. There is no account, no telemetry, no
-  update check and no capture history. Pixels stay in memory until you copy or save them, and
-  memory that held them is wiped when Flickmark lets go of it.
-- **Redaction means gone.** A blurred or pixelated area is replaced in every copy and save.
-  The original pixels are not hidden underneath, waiting to be peeled back.
-- **Your hardware is not ours to spend.** Flickmark sits in the tray using under 1% of one
-  core and under 25 MB of memory, and it gets out of the way the moment you are done.
-- **Promises are tested, not written.** Each claim on this page is held by a check that fails
-  the build when it breaks. [What it is held to](#what-it-is-held-to) lists them.
+I also wanted it to stay out of the way. It sits in the tray using almost no CPU and under
+25 MB of memory, and the capture overlay has a budget of 100 ms from the hotkey.
+
+You shouldn't have to take my word for any of that. Each of those promises has a check in CI
+that fails the build if it breaks; they're listed under
+[How I keep it honest](#how-i-keep-it-honest).
 
 ## What it does
 
@@ -45,38 +45,37 @@ clearer without giving an attacker anything new to work with.
   <img src="docs/screenshots/editor-markup.png" width="800" alt="The Flickmark editor with a captured web page marked up: a redacted address bar, a rectangle, a spotlight, numbered steps, an arrow and a highlight, each labelled with a speech bubble">
 </p>
 
-- **Capture** a region, a window, a whole monitor or the last region again, from a hotkey, the
-  tray or the capture panel, with an optional 3, 5 or 10 second countdown. The screen freezes
-  while you choose, so menus and tooltips stay put.
-- **Thumbnail** after each capture: click it to edit, drag it straight into another app, or let
-  it slide away.
-- **Mark up** with arrows, lines, rectangles, ellipses, a pen, text, speech bubbles, numbered
-  steps, a highlighter, a spotlight and crop. Shapes stay editable until you copy or save, and
-  every edit can be undone. Text boxes are spell-checked with Windows' own spell checker.
-- **Redact** by pixelating or blurring.
-- **Copy or save** as PNG, JPG or BMP. Saves are named from the date and time and never replace
-  an existing file unless you say so.
-- **Accessible.** Follows light and dark mode, works with high-contrast themes, Narrator and
-  the keyboard, at any display scale and across several monitors.
-- **Manageable.** Group Policy can turn saving off, fix the save folder or force PNG.
+You can capture a region, a window, a whole monitor or the last region again, from a hotkey,
+the tray or the capture panel, with an optional 3, 5 or 10 second countdown. The screen
+freezes while you choose, so menus and tooltips stay put. Afterwards a thumbnail pops up in
+the corner: click it to edit, drag it straight into another app, or ignore it and it slides
+away.
+
+The editor has arrows, lines, rectangles, ellipses, a pen, text, speech bubbles, numbered
+steps, a highlighter, a spotlight, crop, and blur or pixelate for anything private. Shapes stay
+editable until you copy or save, everything can be undone, and text boxes are spell-checked
+by Windows' own spell checker. Images save as PNG, JPG or BMP, named from the date and time,
+and a save never overwrites a file unless you tell it to.
+
+It follows light and dark mode, and it works with high-contrast themes, Narrator and the
+keyboard, at any display scale and across several monitors. If you look after other people's
+PCs, Group Policy can turn saving off, pin the save folder or force PNG.
 
 ## Install
 
-1. Download `flickmark-X.Y.Z-x64.exe` from the
-   [latest release](https://github.com/IconRunner05/flickmark/releases).
-2. Put it anywhere you like, for example in a `Tools` folder or on a USB stick, and run it.
-   Flickmark sits in the tray, ready for a hotkey.
+Download `flickmark-X.Y.Z-x64.exe` from the
+[latest release](https://github.com/IconRunner05/flickmark/releases), put it wherever you like
+(a `Tools` folder, a USB stick) and run it. It goes to the tray and waits for a hotkey. If you
+want it running whenever you sign in, turn on **Start with Windows** in its settings.
 
-Releases are not code-signed yet (see [Code signing policy](#code-signing-policy)), so
-Windows SmartScreen may warn on the first run. Choose **More info**, then **Run anyway**.
-To check that a download is the one this repository built, see
-[Checking a download](SECURITY.md#checking-a-download).
+I haven't got code signing in place yet (see [Code signing policy](#code-signing-policy)), so
+SmartScreen will probably warn you the first time. Choose **More info**, then **Run anyway**.
+If you'd like to check that your download really came from this repository's build first,
+[Checking a download](SECURITY.md#checking-a-download) shows how.
 
-To start Flickmark when you sign in, turn on **Start with Windows** in its settings.
-
-Versions follow [Semantic Versioning](https://semver.org/): a new middle number adds features,
-a new last number only fixes things. [CHANGELOG.md](CHANGELOG.md) and each release's notes say
-what changed, and the settings window shows the version you are running.
+I use [Semantic Versioning](https://semver.org/): a new middle number means new features, a
+new last number means fixes only. [CHANGELOG.md](CHANGELOG.md) has what changed in each
+release, and the settings window shows which version you're on.
 
 ## Use
 
@@ -161,24 +160,24 @@ its own look, across restarts too.
   <img src="docs/screenshots/editor-colour-picker.png" width="800" alt="The colour picker open from the property strip, with a hex field, a From image button and a palette">
 </p>
 
-While a text box is open, misspelled words get a wavy underline. Right-click one, or press
-Shift+F10 or the Menu key with the caret on it, for suggestions or **Ignore**. Ignored words
-are kept in the settings file, and **Clear ignored words** in Settings forgets them. The
-checking is done by Windows on your PC; the text goes nowhere else.
+Misspelled words in an open text box get a wavy underline. Right-click one (or press Shift+F10
+or the Menu key with the caret on it) for suggestions, or to ignore it. Ignored words live in
+the settings file, and you can clear them in Settings. The checking is done by Windows, on
+your PC, and the text doesn't go anywhere else.
 
 ### Quitting
 
-Choose **Exit** from the tray menu. If a copy or save is still running, Flickmark waits for it
-rather than lose your picture. After three seconds it asks whether to quit anyway, with a
-progress bar that moves only as the work gets done, so you can tell a slow save from a stuck
-one. **Keep waiting** quits by itself once the work lands. **Quit anyway** stops it and removes
-the half-written file.
+Exit is in the tray menu. If you quit while a copy or save is still going, Flickmark waits for
+it instead of throwing your picture away. After three seconds it asks whether you want to quit
+anyway, and shows a progress bar that only moves when work actually gets done, so you can tell
+a slow network drive from a stuck one. **Keep waiting** quits on its own once it's finished;
+**Quit anyway** stops the save and deletes the half-written file.
 
 ## Settings
 
 <img src="docs/screenshots/settings.png" width="320" align="right" alt="The Flickmark settings window: after-capture action, toolbar position, thumbnail time, show captures at, start with Windows, save folder and format, ignored words, and the five hotkeys">
 
-Open **Settings** from the tray menu. Changes are kept at once in `flickmark.toml`:
+Settings is in the tray menu. It saves as you go, to `flickmark.toml`:
 
 - `%APPDATA%\Flickmark\flickmark.toml` normally, or
 - `flickmark.toml` beside `flickmark.exe`, if one is there. Put an empty file there to run
@@ -215,49 +214,50 @@ and a tray message names it.
 
 ## Removing it
 
-Flickmark keeps very little, and all of it is easy to find:
+I wanted uninstalling to be as easy as installing, so Flickmark leaves very little behind:
 
 1. If **Start with Windows** is on, turn it off in Settings.
-2. Choose **Exit** from the tray menu.
+2. Exit from the tray menu.
 3. Delete `flickmark.exe`.
-4. Delete `%APPDATA%\Flickmark`, or the `flickmark.toml` beside the exe if you ran it portably.
-   A `flickmark.log` is in the same place only if you started it with `--log`.
+4. Delete `%APPDATA%\Flickmark`, or the `flickmark.toml` next to the exe if you ran it
+   portably. You'll only find a `flickmark.log` there if you started it with `--log`.
 
-Your saved screenshots stay where you saved them. Windows keeps its own records of files you
-saved through Save As (Recent items) and of the tray icon; those are Windows', and clear with
-its usual tools. A save cut off by a crash or power cut can leave a file ending in `.partial` and a
-number in the save folder, which is safe to delete.
+Your screenshots stay wherever you saved them. Windows keeps a couple of records of its own,
+Recent items for files saved through Save As and an entry for the tray icon, and those clear
+the same way as for any other program. If a save was ever cut off by a crash or a power cut,
+there may be a file ending in `.partial` plus a number in your save folder; it's safe to
+delete.
 
-## What it is held to
+## How I keep it honest
 
-Every pull request and every release runs these checks on Windows in GitHub Actions. A release
-is published only from a run where all of them passed, and its exe is the very file they
-scanned.
+Everything I've claimed above is checked on Windows in GitHub Actions, on every pull request
+and every release. A release only gets published from a run where all of these passed, and
+the exe you download is the same file the checks scanned.
 
-**Your privacy**
+### Privacy
 
-- The release exe is scanned for what it imports. It fails if it links a network library
-  (`ws2_32`, `winhttp`, `wininet`) or any way of starting another program (`CreateProcess`,
-  `ShellExecute`, `WinExec`). It also fails if it imports the call that moves the mouse pointer.
-- `cargo deny` bans HTTP, TLS and async networking crates from the build, so they cannot come
-  in as a dependency of a dependency either.
-- The only file Flickmark reads is its own settings file, with a size limit, and tests feed it
-  corrupt, truncated and random input.
+- CI reads the list of Windows functions the release exe imports. The build fails if it links
+  a network library (`ws2_32`, `winhttp`, `wininet`), anything that starts another program
+  (`CreateProcess`, `ShellExecute`, `WinExec`), or the call that moves your mouse pointer.
+- `cargo deny` bans HTTP, TLS and async networking crates, so one can't sneak in as a
+  dependency of a dependency.
+- The only file Flickmark reads is its own settings file. It has a size limit, and the tests
+  throw corrupt, truncated and random input at it.
 
-**Your screenshots**
+### Your screenshots
 
-- A test checks that a saved image holds the redacted pixels, not the captured ones.
-- The release build frees and moves memory and reads it back: freed memory must come back as
-  zeros.
-- Every block large enough to hold a screenshot is registered to be left out of Windows' crash
-  reports while it is held. The run fails if Windows refuses one.
-- Flickmark writes no temp files and keeps no history; [docs/security.md](docs/security.md)
-  lists every file and registry value it touches.
+- A test checks that a saved image holds the redacted pixels and not the original ones.
+- The release build frees and moves memory, then reads it back. If anything other than zeros
+  comes back, the run fails.
+- Every block of memory big enough to hold a screenshot is registered so Windows leaves it out
+  of crash reports while it's in use. If Windows refuses one, the run fails.
+- There are no temp files and no history. [docs/security.md](docs/security.md) lists every
+  file and registry value Flickmark touches.
 
-**Your hardware**
+### Your hardware
 
-The release exe is started on the runner and measured. On GitHub's hosted machines, which are
-slower than a typical PC, it must:
+CI starts the release exe and measures it. GitHub's machines are slower than a typical PC, so
+two of the limits get some slack there, but otherwise it has to stay within these:
 
 | Budget | Limit |
 | --- | --- |
@@ -269,46 +269,48 @@ slower than a typical PC, it must:
 | Copy of a 4K region | 150 ms, the middle of five tries (225 ms allowed on the runner) |
 | Private memory 10 s after the last capture closes | 10 MB |
 
-Captures are also tested at 100% to 175% display scale, and across two monitors at different
-scales, on a virtual display driver installed at a pinned hash.
+Captures are also tested at display scales from 100% to 175%, and across two monitors set to
+different scales.
 
-**The exe itself**
+### The exe itself
 
-- No DLL is loaded from the exe's own folder. CI starts the release exe beside a planted copy
-  of every DLL it loads by name, and fails if any of them loads.
-- The exe must have ASLR, DEP, Control Flow Guard and CET shadow stack compatibility turned on,
-  link the C runtime statically, and carry no paths from the machine that built it.
-- `unsafe` Rust is allowed in one crate only, the one that talks to Windows, and each block
-  must say why it is sound. Every other crate forbids it.
-- Code built only for the test probes cannot be turned on in the shipped exe.
-- The ARM64 build must compile, so it stays ready.
+- Flickmark never loads a DLL from its own folder. CI drops a fake copy of every DLL it loads
+  by name next to the release exe, starts it, and fails if any of them gets loaded.
+- The exe has to have ASLR, DEP, Control Flow Guard and CET shadow stack compatibility turned
+  on, link the C runtime statically, and contain no paths from the machine that built it.
+- `unsafe` Rust is only allowed in the one crate that talks to Windows, and every block has to
+  say why it's sound. The other crates forbid it outright.
+- Code that only exists for the test probes can't be switched on in the exe I ship.
+- The ARM64 build has to compile, so it's ready when I get to it.
 
-**What it is built from**
+### Dependencies and downloads
 
 - `cargo deny` and `cargo audit` check every dependency's licence, source and known
   vulnerabilities.
-- Each release carries `SHA256SUMS`, a CycloneDX SBOM and a GitHub build-provenance
+- Each release comes with `SHA256SUMS`, a CycloneDX SBOM and a GitHub build-provenance
   attestation.
 
 ## For IT administrators
 
-- **Group Policy.** Each release includes `Flickmark.admx` and `Flickmark.adml`. Copy them to
-  `C:\Windows\PolicyDefinitions` (the `.adml` into `en-US`) or your central store. The policies
-  under **Flickmark** fix the save folder, allow copying only, force PNG, or keep the settings
-  window closed. They are read from `HKLM\SOFTWARE\Policies\Flickmark`.
-- **Security review.** [docs/security.md](docs/security.md) lists everything the exe reads,
-  writes and accepts, what Windows components do inside it, and which check or test holds
-  each claim.
+Each release includes `Flickmark.admx` and `Flickmark.adml`. Copy them to
+`C:\Windows\PolicyDefinitions` (the `.adml` goes in `en-US`) or your central store. The policies
+under **Flickmark** can pin the save folder, allow copying only, force PNG, or keep the settings
+window closed, and they're read from `HKLM\SOFTWARE\Policies\Flickmark`.
+
+If you're reviewing Flickmark before allowing it, [docs/security.md](docs/security.md) lists
+everything the exe reads, writes and accepts, what Windows itself does inside the process,
+and which check or test backs each claim.
 
 ## Building from source
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the crate layout, the threat model and how to build
-and test. Release builds come only from GitHub Actions on `windows-latest`.
+[ARCHITECTURE.md](ARCHITECTURE.md) covers how the code is laid out, what I'm defending against
+and how to build and test it. Release builds only ever come from GitHub Actions on
+`windows-latest`.
 
 ## Security
 
-Please report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes, not in a
-public issue.
+If you find a vulnerability, please tell me privately as [SECURITY.md](SECURITY.md) describes,
+rather than in a public issue.
 
 ## Code signing policy
 
