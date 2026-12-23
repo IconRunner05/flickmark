@@ -467,7 +467,8 @@ fn thumbnail_of(
 // The selection becomes a document with nothing drawn on it, so the overlay delivers through
 // the same path as the editor. The region is cut, flattened, encoded and copied or saved on a
 // worker, from the frozen frames the overlay shares with it; once every delivery asked for
-// before it has landed, `then` gets the image delivered on this thread. `asked` is when the user chose Copy or Save.
+// before it has landed, `then` gets the image delivered on this thread. `asked` is when the
+// user chose Copy or Save.
 fn finish(
     session: &Rc<Session>,
     captures: &Arc<Vec<MonitorImage>>,
